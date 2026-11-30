@@ -19,14 +19,17 @@ Dashboard that audits https://festive.fivehotelsandresorts.com and notifies you 
 
 Links answering 403/429 (the site's firewall) show as "couldn't verify" and never trigger alerts.
 
-## The Penthouse (`/penthouse`) and Bohemia (`/bohemia`)
-Checks every event on thepenthouse.co/dubai/events and bohemiadubai.com/events and follows each booking button on the event's own page:
+## The Penthouse (`/penthouse`), Bohemia (`/bohemia`) and Playa Pacha (`/playa-pacha`)
+Checks every event on thepenthouse.co/dubai/events, bohemiadubai.com/events and playapachadubai.com/events and follows each **visible** booking button on the event's own page (buttons in blocks Webflow hides are ignored):
 
 | Button | Checked |
 |---|---|
 | **BUY NOW / Book tickets** | The page's hidden `event-id` is looked up in the Penthouse ticket feed (the same data the page uses to build its Fourvenues checkout) — the checkout's event **name and date must match the page** |
 | **Book VIP Zone** | `vip.thepenthouse.co` is opened — it must show the **same event and date** (an empty VIP page is flagged) |
 | **SevenRooms buttons** (`sevn.ly`) | Opened — the experience name must match the event (warning if not) |
+| **Fourvenues links** (e.g. COMPLIMENTARY ACCESS guest list) | The address names the event — its Fourvenues code and date must match the page's checkout |
+
+Buttons that appear on most pages (a generic beach-day booking, a promo for another night) are link-checked but not name-matched. Playa Pacha's Pacha ICONS pages use the ICONS feed and `vip.pachaicons.com` — each page is checked against the feed it loads.
 
 Pages with no ticketing event are fine when they book another way (Bohemia's weekly LOST / brunch days use SevenRooms only).
 
@@ -40,6 +43,7 @@ Failed checks are open issues from the first audit (not absorbed into the baseli
 | Festive | homepage HTML · `/wp-json/wp/v2/experience-five` (WordPress REST API) |
 | The Penthouse | `/dubai/events` + event pages · `penthouseweb.fivepachaworkers.com` (ticket feed the pages load) · `vip.thepenthouse.co/?external_id=…` |
 | Bohemia | `/events` + event pages · `bohemiaweb.fivepachaworkers.com` · `vip.bohemiadubai.com?external_id=…` |
+| Playa Pacha | `/events` + event pages · `playapachaweb.fivepachaworkers.com` (and `iconsdubaiweb…` for ICONS pages) · `vip.playapachadubai.com` / `vip.pachaicons.com` |
 | SevenRooms | `sevn.ly/…` → `sevenrooms.com/experiences/…` |
 
 Venue settings (sites, feeds, VIP hosts, intended bookings) live in `VENUES` in `lib/venue.ts`.

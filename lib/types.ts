@@ -115,7 +115,7 @@ export interface Schedule {
   updatedAt?: string;
 }
 
-export type SiteId = 'festive' | 'penthouse' | 'bohemia';
+export type SiteId = 'festive' | 'penthouse' | 'bohemia' | 'playapacha';
 
 export interface DashboardState {
   siteId: SiteId;

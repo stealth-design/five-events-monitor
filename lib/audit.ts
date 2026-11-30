@@ -51,7 +51,7 @@ async function pushRun(site: SiteConfig, run: RunRecord) {
 }
 
 async function collect(site: SiteConfig): Promise<{ events: Record<string, EventRecord>; links: Record<string, LinkResult> }> {
-  if (site.id === 'penthouse' || site.id === 'bohemia') return collectVenue(VENUES[site.id]);
+  if (site.id !== 'festive') return collectVenue(VENUES[site.id]);
   const events = await collectEvents();
   return { events, links: await checkLinks(urlsFor(Object.values(events))) };
 }

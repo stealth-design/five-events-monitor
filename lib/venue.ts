@@ -49,6 +49,15 @@ export const VENUES = {
       { page: /pilates/i, booking: /^\d{1,2}\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i },
     ],
   },
+  playapacha: {
+    site: 'https://playapachadubai.com',
+    listingPath: '/events',
+    feed: 'https://playapachaweb.fivepachaworkers.com/',
+    vipHost: 'vip.playapachadubai.com',
+    // Pacha ICONS nights are listed here too; their pages use the ICONS feed and vip.pachaicons.com.
+    stopWords: ['playa', 'pacha', 'icons', 'pool'],
+    intendedBookings: [],
+  },
 } satisfies Record<string, VenueConfig>;
 
 const CONCURRENCY = 3;
@@ -147,11 +156,36 @@ interface Button {
   label: string;
   url: string;
 }
+/** Removes every element Webflow hides for this item (class "w-condition-invisible"), children included. */
+function stripHidden(html: string): string {
+  let out = html;
+  for (let guard = 0; guard < 500; guard++) {
+    const m = /<([a-z][a-z0-9]*)\b[^>]*class="[^"]*\bw-condition-invisible\b[^"]*"[^>]*>/i.exec(out);
+    if (!m) break;
+    const tag = m[1].toLowerCase();
+    const start = m.index;
+    let depth = 1;
+    let end = start + m[0].length;
+    if (!/^(img|input|br|hr|meta|link|source)$/.test(tag) && !m[0].endsWith('/>')) {
+      const re = new RegExp(`<(/?)${tag}\\b[^>]*>`, 'gi');
+      re.lastIndex = end;
+      let t: RegExpExecArray | null;
+      while (depth > 0 && (t = re.exec(out))) {
+        if (t[1]) depth--;
+        else if (!t[0].endsWith('/>')) depth++;
+        end = re.lastIndex;
+      }
+    }
+    out = out.slice(0, start) + out.slice(end);
+  }
+  return out;
+}
+
 function ownButtons(html: string, pageUrl: string, site: string): Button[] {
   const out: Button[] = [];
   const seen = new Set<string>();
-  // Scripts contain "<a" fragments of their own — only look at real markup.
-  const markup = html.replace(/<(script|style|noscript)\b[\s\S]*?<\/\1>/gi, '');
+  // Scripts contain "<a" fragments of their own, and hidden blocks aren't shown to visitors — only look at visible markup.
+  const markup = stripHidden(html.replace(/<(script|style|noscript)\b[\s\S]*?<\/\1>/gi, ''));
   for (const m of markup.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)) {
     const attrs = m[1];
     const cls = /class="([^"]*)"/.exec(attrs)?.[1] ?? '';
@@ -161,7 +195,7 @@ function ownButtons(html: string, pageUrl: string, site: string): Button[] {
     // Desktop + mobile copies of the same text: "BOOK VIP ZONE FROM BOOK VIP ZONE FROM" → once.
     const half = /^(.+?)\s+\1$/.exec(label);
     if (half) label = half[1];
-    if (!/book|buy|ticket|reserv/i.test(label)) continue;
+    if (!/book|buy|ticket|reserv|access|guest\s*list|rsvp|table/i.test(label)) continue;
     let href = decode(/href="([^"]*)"/.exec(attrs)?.[1] ?? '');
     if (href.startsWith('/')) href = site + href;
     if (!href || href === '#' || href.startsWith('#')) href = `${pageUrl}#tickets`;
@@ -204,7 +238,21 @@ export async function collectVenue(v: VenueConfig): Promise<{ events: Record<str
     feedList = [];
   }
   if (feedRes.status !== 200) throw new Error(`Ticket feed unavailable (HTTP ${feedRes.status}) — can't verify checkouts`);
-  const feed = new Map(feedList.map((e) => [e.event_id, e]));
+  const feeds = new Map<string, Map<string, FeedEvent>>([[v.feed, new Map(feedList.map((e) => [e.event_id, e]))]]);
+  async function feedFor(url: string): Promise<Map<string, FeedEvent>> {
+    if (!feeds.has(url)) {
+      const r = await fetchPage(url, 'application/json');
+      let list: FeedEvent[] = [];
+      try {
+        list = r.status === 200 ? (JSON.parse(r.body) as FeedEvent[]) : [];
+      } catch {
+        list = [];
+      }
+      feeds.set(url, new Map(list.map((e) => [e.event_id, e])));
+    }
+    return feeds.get(url)!;
+  }
+  const isVip = (u: string) => /^https?:\/\/vip\./i.test(u);
 
   const links: Record<string, LinkResult> = { [LISTING]: toLink(LISTING, listing) };
   const external = new Map<string, Fetched>(); // VIP / SevenRooms pages, fetched once each
@@ -217,10 +265,17 @@ export async function collectVenue(v: VenueConfig): Promise<{ events: Record<str
   const parsed = pages.map((p) => {
     const html = p.res.body;
     const buttons = p.res.status === 200 ? ownButtons(html, p.url, v.site) : [];
-    for (const b of buttons) if (!b.url.startsWith(v.site)) destinations.add(b.url);
+    // Fourvenues links are verified from their address (its firewall answers automated requests with 403).
+    for (const b of buttons) if (!b.url.startsWith(v.site) && !/fourvenues\.com/.test(b.url)) destinations.add(b.url);
     return { ...p, html, buttons };
   });
   await pool([...destinations], async (u) => external.set(u, await fetchPage(u)));
+
+  // Buttons whose destination appears on most pages (e.g. a generic "Beach Day" booking or a promo for
+  // another event) aren't this event's booking — they're link-checked but not name-matched.
+  const seenOn = new Map<string, number>();
+  for (const p of parsed) for (const u of new Set(p.buttons.map((b) => b.url.replace(/#.*$/, '')))) seenOn.set(u, (seenOn.get(u) ?? 0) + 1);
+  const siteWide = (u: string) => parsed.length >= 4 && (seenOn.get(u.replace(/#.*$/, '')) ?? 0) >= parsed.length * 0.6;
 
   const events: Record<string, EventRecord> = {};
   const usedFeedIds = new Set<string>();
@@ -230,8 +285,10 @@ export async function collectVenue(v: VenueConfig): Promise<{ events: Record<str
     const problems: Problem[] = [];
     const h1 = clean(/<h1[^>]*>([\s\S]*?)<\/h1>/.exec(p.html)?.[1] ?? '') || p.slug;
     const eventId = [...p.html.matchAll(/\sevent-id="([^"]+)"/g)].map((m) => m[1])[0] ?? '';
+    const pageFeed = /ENDPOINT\s*=\s*"([^"]+)"/.exec(p.html)?.[1] ?? v.feed;
+    const feed = await feedFor(pageFeed);
     const ev = eventId ? feed.get(eventId) : undefined;
-    if (ev) usedFeedIds.add(ev.event_id);
+    if (ev && pageFeed === v.feed) usedFeedIds.add(ev.event_id);
     const pageIso = isoFromSlug(p.slug);
     const feedIso = isoFromFeed(ev?.date);
 
@@ -270,7 +327,12 @@ export async function collectVenue(v: VenueConfig): Promise<{ events: Record<str
 
     // Booking buttons
     for (const b of p.buttons) {
-      if (b.url.includes(v.vipHost)) {
+      if (siteWide(b.url)) {
+        const res = external.get(b.url);
+        if (res) links[b.url] = toLink(b.url, res);
+        continue;
+      }
+      if (isVip(b.url)) {
         const xid = /external_id=([a-z0-9]+)/i.exec(b.url)?.[1] ?? '';
         const res = external.get(b.url);
         if (res) links[b.url] = toLink(b.url, res);
@@ -319,6 +381,33 @@ export async function collectVenue(v: VenueConfig): Promise<{ events: Record<str
             message: `Page “${h1}” → SevenRooms “${fromUrl || title}”${title && fromUrl ? ` (${title})` : ''}.`,
             url: res.finalUrl,
           });
+        }
+      } else if (/fourvenues\.com\/.*\/events\//.test(b.url)) {
+        // Direct Fourvenues links (e.g. COMPLIMENTARY ACCESS guest list): the address itself names the
+        // event — …/events/sunsets-at-playa-pacha-04-12-2026-T0ZQ/guest-list/… → date + Fourvenues code.
+        const res = external.get(b.url);
+        if (res) links[b.url] = toLink(b.url, res);
+        const m = /\/events\/([a-z0-9-]+?)-(\d{2})-(\d{2})-(\d{4})\d?-([A-Za-z0-9]{4})(?:[/?#]|$)/.exec(b.url);
+        if (m) {
+          const linkIso = `${m[4]}-${m[3]}-${m[2]}`;
+          const expectIso = pageIso ?? feedIso;
+          if (ev && fvCode(ev) && m[5] !== fvCode(ev)) {
+            problems.push({
+              id: `fv-link-event:${b.url}`,
+              severity: 'critical',
+              title: `“${b.label}” opens a different event`,
+              message: `The link goes to Fourvenues event ${m[5]} (${display(linkIso)}), but this page’s checkout is ${fvCode(ev)} (${display(feedIso)}).`,
+              url: b.url,
+            });
+          } else if (expectIso && linkIso !== expectIso) {
+            problems.push({
+              id: `fv-link-date:${b.url}`,
+              severity: 'critical',
+              title: `“${b.label}” opens a different date`,
+              message: `The link is for ${display(linkIso)}, but the page is for ${display(expectIso)}.`,
+              url: b.url,
+            });
+          }
         }
       } else if (!b.url.startsWith(v.site)) {
         const res = external.get(b.url);

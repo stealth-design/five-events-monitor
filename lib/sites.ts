@@ -49,6 +49,16 @@ export const SITES: Record<SiteId, SiteConfig> = {
     autoAcceptNew: true,
     heading: ['Bohemia Beach Club events', 'booking & checkout checks'],
   },
+  playapacha: {
+    id: 'playapacha',
+    name: 'Playa Pacha',
+    tab: 'Playa Pacha',
+    path: '/playa-pacha',
+    url: VENUES.playapacha.site + VENUES.playapacha.listingPath,
+    prefix: 'playapacha:',
+    autoAcceptNew: true,
+    heading: ['Playa Pacha events', 'booking & checkout checks'],
+  },
 };
 
 export const SITE_IDS = Object.keys(SITES) as SiteId[];
