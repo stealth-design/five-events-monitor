@@ -14,22 +14,22 @@ function dashboardUrl() {
   return '';
 }
 
-function summary(run: RunRecord, changes: Change[]) {
+function summary(run: RunRecord, changes: Change[], siteLabel: string) {
   const crit = changes.filter((c) => c.severity === 'critical').length;
   return run.ok
-    ? `Festive site: ${changes.length} change${changes.length === 1 ? '' : 's'} detected${crit ? ` (${crit} critical)` : ''}`
-    : 'Festive site audit failed';
+    ? `${siteLabel}: ${changes.length} change${changes.length === 1 ? '' : 's'} detected${crit ? ` (${crit} critical)` : ''}`
+    : `${siteLabel} audit failed`;
 }
 
-function textBody(run: RunRecord, changes: Change[]) {
+function textBody(run: RunRecord, changes: Change[], site: string) {
   const lines = run.ok
     ? changes.map((c) => `${ICON[c.severity]} ${c.title}\n    ${c.detail}${c.url ? `\n    ${c.url}` : ''}`)
     : [`⚠️ ${run.error}`];
   const dash = dashboardUrl();
-  return `${summary(run, changes)}\n\n${lines.join('\n\n')}${dash ? `\n\nDashboard: ${dash}` : ''}`;
+  return `${summary(run, changes, site)}\n\n${lines.join('\n\n')}${dash ? `\n\nDashboard: ${dash}` : ''}`;
 }
 
-function htmlBody(run: RunRecord, changes: Change[]) {
+function htmlBody(run: RunRecord, changes: Change[], site: string) {
   const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
   const rows = run.ok
     ? changes
@@ -40,11 +40,11 @@ function htmlBody(run: RunRecord, changes: Change[]) {
         .join('')
     : `<tr><td>⚠️ ${esc(run.error ?? 'Unknown error')}</td></tr>`;
   const dash = dashboardUrl();
-  return `<div style="font-family:system-ui,sans-serif;font-size:14px"><h2 style="margin:0 0 12px">${esc(summary(run, changes))}</h2><table style="border-collapse:collapse">${rows}</table>${dash ? `<p><a href="${dash}">Open dashboard →</a></p>` : ''}</div>`;
+  return `<div style="font-family:system-ui,sans-serif;font-size:14px"><h2 style="margin:0 0 12px">${esc(summary(run, changes, site))}</h2><table style="border-collapse:collapse">${rows}</table>${dash ? `<p><a href="${dash}">Open dashboard →</a></p>` : ''}</div>`;
 }
 
 /** Sends to every configured channel. Returns the channels that succeeded. */
-export async function notify(run: RunRecord, changes: Change[]): Promise<string[]> {
+export async function notify(run: RunRecord, changes: Change[], siteName = 'Festive site'): Promise<string[]> {
   const sent: string[] = [];
   const jobs: Promise<void>[] = [];
 
@@ -53,7 +53,7 @@ export async function notify(run: RunRecord, changes: Change[]): Promise<string[
       fetch(process.env.SLACK_WEBHOOK_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: textBody(run, changes) }),
+        body: JSON.stringify({ text: textBody(run, changes, siteName) }),
       }).then((r) => {
         if (r.ok) sent.push('slack');
         else console.error('Slack notify failed', r.status);
@@ -69,9 +69,9 @@ export async function notify(run: RunRecord, changes: Change[]): Promise<string[
         body: JSON.stringify({
           from: process.env.NOTIFY_EMAIL_FROM || 'Festive Monitor <onboarding@resend.dev>',
           to: process.env.NOTIFY_EMAIL_TO.split(',').map((s) => s.trim()),
-          subject: summary(run, changes),
-          html: htmlBody(run, changes),
-          text: textBody(run, changes),
+          subject: summary(run, changes, siteName),
+          html: htmlBody(run, changes, siteName),
+          text: textBody(run, changes, siteName),
         }),
       }).then(async (r) => {
         if (r.ok) sent.push('email');
@@ -85,7 +85,7 @@ export async function notify(run: RunRecord, changes: Change[]): Promise<string[
       fetch(process.env.NOTIFY_WEBHOOK_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ summary: summary(run, changes), text: textBody(run, changes), run, changes }),
+        body: JSON.stringify({ summary: summary(run, changes, siteName), text: textBody(run, changes, siteName), run, changes }),
       }).then((r) => {
         if (r.ok) sent.push('webhook');
         else console.error('Webhook notify failed', r.status);

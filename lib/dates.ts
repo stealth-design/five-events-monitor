@@ -27,6 +27,13 @@ function endOf(day: number, month: number, now: Date): Date {
 export function eventEndsAt(e: Pick<EventRecord, 'date' | 'description'>, now = new Date()): Date | undefined {
   const date = (e.date ?? '').trim().toUpperCase();
 
+  // "WED 02 DEC 2026" — full date with year (The Penthouse)
+  const full = /(\d{1,2})\s+([A-Z]{3})[A-Z]*\s+(\d{4})/.exec(date);
+  if (full && MON_ABBR.includes(full[2].toLowerCase())) {
+    const mi = MON_ABBR.indexOf(full[2].toLowerCase());
+    return new Date(Date.UTC(Number(full[3]), mi, Number(full[1])) - DUBAI_OFFSET_MS + GRACE_HOURS * 3_600_000);
+  }
+
   // "DEC 1-31" / "DEC 24"
   const ranged = /^([A-Z]{3})\s+(\d{1,2})(?:\s*[-–]\s*(\d{1,2}))?$/.exec(date);
   if (ranged && MON_ABBR.includes(ranged[1].toLowerCase())) {

@@ -8,6 +8,16 @@ export interface LinkResult {
   checkedAt: string;
 }
 
+/** A check that failed on an event (e.g. a booking button opening another event). */
+export interface Problem {
+  /** Stable id, so the same problem isn't re-reported every audit */
+  id: string;
+  severity: Severity;
+  title: string;
+  message: string;
+  url?: string;
+}
+
 export interface EventRecord {
   /** WordPress slug of the experience page — stable id across audits */
   key: string;
@@ -29,6 +39,16 @@ export interface EventRecord {
   /** Published in the WordPress API (drafts are not listed there) */
   inApi: boolean;
   modified?: string;
+  /** Where its checkout leads (Penthouse: ticketing event · date · Fourvenues code) */
+  checkout?: string;
+  /** Booking buttons on the event page */
+  bookings?: string[];
+  /** Failed checks — open issues until fixed or accepted */
+  problems?: Problem[];
+  /** Exists only to report a problem (e.g. "on sale with no page"); never part of the baseline */
+  transient?: boolean;
+  /** Page whose event is moved on each week — date/checkout changes are expected */
+  rolling?: boolean;
 }
 
 export interface Snapshot {
@@ -47,7 +67,9 @@ export type ChangeType =
   | 'field_changed'
   | 'wp_edited'
   | 'link_broken'
-  | 'link_recovered';
+  | 'link_recovered'
+  | 'check_failed'
+  | 'check_passed';
 
 export type Severity = 'critical' | 'warning' | 'info';
 
@@ -93,7 +115,11 @@ export interface Schedule {
   updatedAt?: string;
 }
 
+export type SiteId = 'festive' | 'penthouse';
+
 export interface DashboardState {
+  siteId: SiteId;
+  siteName: string;
   baseline: Snapshot | null;
   latest: Snapshot | null;
   deviations: Change[];

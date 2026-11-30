@@ -42,7 +42,11 @@ export function computeNext(s: Schedule, after: Date): Date {
 
 export async function getSchedule(): Promise<Schedule> {
   const s = normalize(await getJSON<Schedule>(KEY));
-  if (s.enabled && !s.nextRunAt) s.nextRunAt = computeNext(s, new Date()).toISOString();
+  // For display: if no ping has claimed the slot yet (or it's long past, e.g. locally without cron), show the next upcoming one.
+  const now = Date.now();
+  if (s.enabled && (!s.nextRunAt || new Date(s.nextRunAt).getTime() < now - 30 * 60_000)) {
+    s.nextRunAt = computeNext(s, new Date(now)).toISOString();
+  }
   return s;
 }
 

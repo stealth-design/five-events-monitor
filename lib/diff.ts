@@ -16,6 +16,7 @@ const FIELDS: { key: keyof EventRecord; label: string; fmt?: (v: unknown) => str
   { key: 'description', label: 'Description' },
   { key: 'url', label: '“Learn More” link', fmt: (v) => String(v ?? '').replace(/\/+$/, '') },
   { key: 'titleUrl', label: 'Title link', fmt: (v) => String(v ?? '').replace(/\/+$/, '') },
+  { key: 'checkout', label: 'Checkout event', fmt: (v) => String(v ?? '') },
 ];
 
 const show = (v: string) => (v ? `“${v.length > 140 ? v.slice(0, 140) + '…' : v}”` : '(empty)');
@@ -36,6 +37,7 @@ export function diffSnapshots(
 
   for (const [key, e] of Object.entries(to.events)) {
     const prev = from.events[key];
+    if (!prev && e.transient) continue; // reported through its failed check instead
     if (!prev) {
       changes.push({
         type: 'event_added',
@@ -76,6 +78,7 @@ export function diffSnapshots(
     let fieldChanged = false;
     if (e.onHomepage) {
       for (const f of FIELDS) {
+        if (e.rolling && (f.key === 'date' || f.key === 'checkout' || f.key === 'price')) continue;
         const fmt = f.fmt ?? ((v: unknown) => String(v ?? ''));
         const a = fmt(prev[f.key]);
         const b = fmt(e[f.key]);
@@ -105,7 +108,7 @@ export function diffSnapshots(
   }
 
   for (const [key, prev] of Object.entries(from.events)) {
-    if (to.events[key]) continue;
+    if (to.events[key] || prev.transient) continue;
     const page = prev.pageUrl ?? prev.url;
     for (const u of [prev.url, prev.titleUrl, page]) removedUrls.add(u);
     const status = to.links[page];
@@ -159,6 +162,21 @@ export function diffSnapshots(
         detail: `${url} loads again (previously ${before?.code || 'no response'}).`,
         url,
       });
+    }
+  }
+
+  // Failed checks (e.g. a booking button opening another event): new ones are issues, cleared ones are reported fixed.
+  for (const [key, e] of Object.entries(to.events)) {
+    const before = new Map((from.events[key]?.problems ?? []).map((p) => [p.id, p]));
+    const now = new Set((e.problems ?? []).map((p) => p.id));
+    for (const p of e.problems ?? []) {
+      if (before.has(p.id)) continue;
+      changes.push({ type: 'check_failed', severity: p.severity, eventKey: key, title: `${p.title}: ${eventName(e)}`, detail: p.message, url: p.url ?? e.url });
+    }
+    if (!from.events[key]) continue;
+    for (const p of before.values()) {
+      if (now.has(p.id)) continue;
+      changes.push({ type: 'check_passed', severity: 'info', eventKey: key, title: `Fixed: ${p.title.toLowerCase()} – ${eventName(e)}`, detail: 'This check passes now.', url: e.url });
     }
   }
 

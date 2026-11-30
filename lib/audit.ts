@@ -1,14 +1,14 @@
-import { LOCK_TTL_SECONDS, RUN_HISTORY, SITE } from './config';
+import { LOCK_TTL_SECONDS, RUN_HISTORY } from './config';
 import { hasEnded } from './dates';
 import { diffSnapshots } from './diff';
 import { checkLinks, isBad } from './links';
 import { notifierStatus, notify } from './notify';
+import { collectPenthouse } from './penthouse';
 import { getSchedule } from './schedule';
 import { collectEvents } from './scrape';
+import { SITES, type SiteConfig } from './sites';
 import { acquireLock, getJSON, isLocked, releaseLock, setJSON, storageMode } from './store';
-import type { DashboardState, EventRecord, RunRecord, Snapshot } from './types';
-
-const LOCK = 'audit-lock';
+import type { DashboardState, EventRecord, LinkResult, RunRecord, SiteId, Snapshot } from './types';
 
 export class AuditBusyError extends Error {
   constructor() {
@@ -16,10 +16,14 @@ export class AuditBusyError extends Error {
   }
 }
 
+/** Storage keys per site (festive keeps the original un-prefixed keys). */
+const key = (site: SiteConfig, name: string) => site.prefix + name;
+const LOCK = 'audit-lock';
+
 function urlsFor(events: Iterable<EventRecord>): string[] {
   const out: string[] = [];
+  const seen = new Set<string>();
   for (const e of events) {
-    const seen = new Set(out.map((u) => u.replace(/\/+$/, '')));
     for (const u of [e.url, e.titleUrl, e.pageUrl]) {
       if (u && !seen.has(u.replace(/\/+$/, ''))) {
         seen.add(u.replace(/\/+$/, ''));
@@ -30,14 +34,31 @@ function urlsFor(events: Iterable<EventRecord>): string[] {
   return out;
 }
 
-async function pushRun(run: RunRecord) {
-  const runs = (await getJSON<RunRecord[]>('runs')) ?? [];
-  runs.unshift(run);
-  await setJSON('runs', runs.slice(0, RUN_HISTORY));
+/** The "ideal" version of a snapshot: same events, but no failed checks. */
+function ideal(s: Snapshot): Snapshot {
+  const copy = structuredClone(s);
+  for (const [k, e] of Object.entries(copy.events)) {
+    if (e.transient) delete copy.events[k];
+    else if (e.problems) e.problems = [];
+  }
+  return copy;
 }
 
-export async function runAudit(trigger: RunRecord['trigger']): Promise<RunRecord> {
-  if (!(await acquireLock(LOCK, LOCK_TTL_SECONDS))) throw new AuditBusyError();
+async function pushRun(site: SiteConfig, run: RunRecord) {
+  const runs = (await getJSON<RunRecord[]>(key(site, 'runs'))) ?? [];
+  runs.unshift(run);
+  await setJSON(key(site, 'runs'), runs.slice(0, RUN_HISTORY));
+}
+
+async function collect(site: SiteConfig): Promise<{ events: Record<string, EventRecord>; links: Record<string, LinkResult> }> {
+  if (site.id === 'penthouse') return collectPenthouse();
+  const events = await collectEvents();
+  return { events, links: await checkLinks(urlsFor(Object.values(events))) };
+}
+
+export async function runAudit(siteId: SiteId, trigger: RunRecord['trigger']): Promise<RunRecord> {
+  const site = SITES[siteId];
+  if (!(await acquireLock(key(site, LOCK), LOCK_TTL_SECONDS))) throw new AuditBusyError();
   const started = Date.now();
   const base = {
     id: `${started.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
@@ -46,37 +67,55 @@ export async function runAudit(trigger: RunRecord['trigger']): Promise<RunRecord
   };
 
   try {
-    const [baseline, previous] = await Promise.all([getJSON<Snapshot>('baseline'), getJSON<Snapshot>('latest')]);
-    const events = await collectEvents();
-
-    // Also re-check pages of events that disappeared, to tell "draft/deleted" (404) from "just unlisted".
-    const missing = [...Object.values(baseline?.events ?? {}), ...Object.values(previous?.events ?? {})].filter(
-      (e) => !events[e.key],
-    );
-    const links = await checkLinks([...urlsFor(Object.values(events)), ...missing.map((e) => e.pageUrl ?? e.url)]);
+    const [baseline, previous] = await Promise.all([
+      getJSON<Snapshot>(key(site, 'baseline')),
+      getJSON<Snapshot>(key(site, 'latest')),
+    ]);
+    const now = new Date();
+    const prior = [...Object.values(baseline?.events ?? {}), ...Object.values(previous?.events ?? {})];
+    const { events, links } = await collect(site);
+    // Re-check pages of events that disappeared, to tell "draft/deleted" (404) from "just unlisted".
+    const missing = prior.filter((e) => !events[e.key] && !links[e.pageUrl ?? e.url]);
+    if (missing.length) Object.assign(links, await checkLinks([...new Set(missing.map((e) => e.pageUrl ?? e.url))]));
     const snapshot: Snapshot = { takenAt: new Date().toISOString(), events, links };
 
-    const now = new Date();
+    // Baseline = the site as it is now, minus failed checks (those stay open until fixed or accepted).
     const isBaseline = !baseline;
-    if (isBaseline) await setJSON('baseline', snapshot);
+    const ref = baseline ?? ideal(snapshot);
+    let baselineChanged = isBaseline;
 
     // Events that came down after their date are expected: drop them from the baseline.
     let autoAccepted = 0;
-    if (baseline) {
-      for (const [key, e] of Object.entries(baseline.events)) {
-        if (!events[key] && hasEnded(e, now)) {
-          delete baseline.events[key];
-          autoAccepted++;
-        }
+    for (const [k, e] of Object.entries(ref.events)) {
+      if (!events[k] && hasEnded(e, now)) {
+        delete ref.events[k];
+        autoAccepted++;
+        baselineChanged = true;
       }
-      if (autoAccepted) await setJSON('baseline', baseline);
     }
+    // Weekly listings: new events that pass every check join the baseline on their own.
+    const autoAdded = new Set<string>();
+    if (site.autoAcceptNew && !isBaseline) {
+      for (const [k, e] of Object.entries(events)) {
+        if (ref.events[k] || e.problems?.length) continue;
+        ref.events[k] = e;
+        for (const u of urlsFor([e])) if (links[u]) ref.links[u] = links[u];
+        autoAdded.add(k);
+        baselineChanged = true;
+      }
+    }
+    if (baselineChanged) await setJSON(key(site, 'baseline'), ref);
 
     const changes = previous ? diffSnapshots(previous, snapshot, { now }) : [];
-    const deviations = diffSnapshots(baseline ?? snapshot, snapshot, { wpEdits: false, now });
-    await setJSON('latest', snapshot);
-    // "Ended" is expected housekeeping — shown on the dashboard, never alerted on.
-    const alertable = changes.filter((c) => c.type !== 'event_ended');
+    const deviations = diffSnapshots(ref, snapshot, { wpEdits: false, now });
+    await setJSON(key(site, 'latest'), snapshot);
+
+    // Expected housekeeping is shown on the dashboard but never alerted on.
+    const alertable = changes.filter(
+      (c) => c.type !== 'event_ended' && !(c.type === 'event_added' && c.eventKey && autoAdded.has(c.eventKey)),
+    );
+    // First audit of a site: alert on the failed checks it found (there's no "previous" to diff against).
+    const firstAlerts = isBaseline ? deviations : [];
 
     const statuses = Object.values(links);
     const run: RunRecord = {
@@ -89,16 +128,17 @@ export async function runAudit(trigger: RunRecord['trigger']): Promise<RunRecord
       linkCount: statuses.length,
       brokenLinks: statuses.filter((l) => isBad(l.status)).length,
       blockedLinks: statuses.filter((l) => l.status === 'blocked').length,
-      changes,
+      changes: isBaseline ? deviations : changes,
       deviationCount: deviations.length,
-      autoAccepted,
+      autoAccepted: autoAccepted + autoAdded.size,
       notified: [],
     };
-    if (alertable.length) run.notified = await notify(run, alertable);
-    await pushRun(run);
+    const toSend = isBaseline ? firstAlerts : alertable;
+    if (toSend.length) run.notified = await notify(run, toSend, site.name);
+    await pushRun(site, run);
     return run;
   } catch (err) {
-    const runs = (await getJSON<RunRecord[]>('runs')) ?? [];
+    const runs = (await getJSON<RunRecord[]>(key(site, 'runs'))) ?? [];
     const run: RunRecord = {
       ...base,
       finishedAt: new Date().toISOString(),
@@ -115,52 +155,57 @@ export async function runAudit(trigger: RunRecord['trigger']): Promise<RunRecord
       notified: [],
     };
     // Only alert on the first failure in a row, not every tick.
-    if (runs[0]?.ok !== false) run.notified = await notify(run, []);
-    await pushRun(run);
+    if (runs[0]?.ok !== false) run.notified = await notify(run, [], site.name);
+    await pushRun(site, run);
     return run;
   } finally {
-    await releaseLock(LOCK);
+    await releaseLock(key(site, LOCK));
   }
 }
 
 /**
  * Accepts the current state of one event into the baseline (its open issues clear):
- * a new event becomes expected, a removed one is forgotten, edits/links are taken as-is.
+ * a new event becomes expected, a removed one is forgotten, edits/links/failed checks are taken as-is.
  */
-export async function acceptEvent(key: string): Promise<void> {
-  const [baseline, latest] = await Promise.all([getJSON<Snapshot>('baseline'), getJSON<Snapshot>('latest')]);
+export async function acceptEvent(siteId: SiteId, eventKey: string): Promise<void> {
+  const site = SITES[siteId];
+  const [baseline, latest] = await Promise.all([getJSON<Snapshot>(key(site, 'baseline')), getJSON<Snapshot>(key(site, 'latest'))]);
   if (!baseline || !latest) throw new Error('Run an audit first.');
-  const before = baseline.events[key];
-  const now = latest.events[key];
+  const before = baseline.events[eventKey];
+  const now = latest.events[eventKey];
   if (!before && !now) throw new Error('Unknown event.');
 
-  if (now) baseline.events[key] = now;
-  else delete baseline.events[key];
+  if (now) baseline.events[eventKey] = now;
+  else delete baseline.events[eventKey];
   for (const u of [before?.url, before?.titleUrl, before?.pageUrl, now?.url, now?.titleUrl, now?.pageUrl]) {
     if (!u) continue;
     if (latest.links[u]) baseline.links[u] = latest.links[u];
     else delete baseline.links[u];
   }
-  await setJSON('baseline', baseline);
+  await setJSON(key(site, 'baseline'), baseline);
 }
 
-/** Makes the most recent audit the new "ideal" reference. */
-export async function acceptLatestAsBaseline(): Promise<Snapshot> {
-  const latest = await getJSON<Snapshot>('latest');
+/** Makes the most recent audit the new "ideal" reference (including any accepted failed checks). */
+export async function acceptLatestAsBaseline(siteId: SiteId): Promise<Snapshot> {
+  const site = SITES[siteId];
+  const latest = await getJSON<Snapshot>(key(site, 'latest'));
   if (!latest) throw new Error('Run an audit first.');
-  await setJSON('baseline', latest);
+  await setJSON(key(site, 'baseline'), latest);
   return latest;
 }
 
-export async function getDashboardState(): Promise<DashboardState> {
+export async function getDashboardState(siteId: SiteId): Promise<DashboardState> {
+  const site = SITES[siteId];
   const [baseline, latest, runs, schedule, running] = await Promise.all([
-    getJSON<Snapshot>('baseline'),
-    getJSON<Snapshot>('latest'),
-    getJSON<RunRecord[]>('runs'),
+    getJSON<Snapshot>(key(site, 'baseline')),
+    getJSON<Snapshot>(key(site, 'latest')),
+    getJSON<RunRecord[]>(key(site, 'runs')),
     getSchedule(),
-    isLocked(LOCK),
+    isLocked(key(site, LOCK)),
   ]);
   return {
+    siteId,
+    siteName: site.name,
     baseline,
     latest,
     deviations: baseline && latest ? diffSnapshots(baseline, latest, { wpEdits: false }) : [],
@@ -169,6 +214,6 @@ export async function getDashboardState(): Promise<DashboardState> {
     running,
     storage: storageMode(),
     notifiers: notifierStatus(),
-    site: SITE,
+    site: site.url,
   };
 }

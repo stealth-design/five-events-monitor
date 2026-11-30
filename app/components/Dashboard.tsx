@@ -49,6 +49,8 @@ const TYPE_LABEL: Record<Change['type'], string> = {
   wp_edited: 'WP edit',
   link_broken: 'Broken link',
   link_recovered: 'Link fixed',
+  check_failed: 'Check failed',
+  check_passed: 'Fixed',
 };
 
 const Play = () => (
@@ -131,6 +133,52 @@ function EventRow({ e, link, issue }: { e: EventRecord; link?: LinkResult; issue
   );
 }
 
+const MON = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+/** "WED 02 DEC 2026" → sortable number */
+function dateKey(d: string): number {
+  const m = /(\d{1,2})\s+([A-Z]{3})\s+(\d{4})/.exec(d);
+  return m ? Number(m[3]) * 10000 + (MON.indexOf(m[2]) + 1) * 100 + Number(m[1]) : 99999999;
+}
+
+function PenthouseRow({ e, link, issue }: { e: EventRecord; link?: LinkResult; issue: boolean }) {
+  const [checkoutName, checkoutDate, code] = (e.checkout ?? '').split(' · ');
+  return (
+    <tr className={issue ? 'row-issue' : ''}>
+      <td>
+        <StatusFlag link={link} />
+      </td>
+      <td>
+        <a href={e.url} target="_blank" rel="noreferrer" className="ev-name">
+          {e.title}
+        </a>
+        <div className="ev-sub">
+          {issue && <span className="tag tag-bad">Issue</span>}
+          {(e.problems ?? []).map((p) => (
+            <span key={p.id} className={`tag ${p.severity === 'critical' ? 'tag-bad' : 'tag-warn'}`} title={p.message}>
+              {p.title}
+            </span>
+          ))}
+          {!e.onHomepage && <span className="tag tag-warn">No page on website</span>}
+        </div>
+      </td>
+      <td className="nowrap">{e.date || '—'}</td>
+      <td>
+        {checkoutName ? (
+          <>
+            {checkoutName}
+            <div className="ev-sub">
+              {checkoutDate} · {code}
+            </div>
+          </>
+        ) : (
+          <span className="muted">No checkout</span>
+        )}
+      </td>
+      <td className="ev-sub-cell">{(e.bookings ?? []).join(' · ') || '—'}</td>
+    </tr>
+  );
+}
+
 function ScheduleDialog({ state, onClose, onSaved }: { state: DashboardState; onClose: () => void; onSaved: (msg: string) => void }) {
   const [enabled, setEnabled] = useState(state.schedule.enabled);
   const [mode, setMode] = useState(state.schedule.mode);
@@ -166,7 +214,7 @@ function ScheduleDialog({ state, onClose, onSaved }: { state: DashboardState; on
 
         <label className="switch-row">
           <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-          <span>Run audits automatically</span>
+          <span>Run audits automatically (all sites)</span>
         </label>
 
         <fieldset className="field" disabled={!enabled}>
@@ -248,7 +296,7 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
   const [, tick] = useState(0);
 
   const refresh = useCallback(async () => {
-    const r = await fetch('/api/state', { cache: 'no-store' });
+    const r = await fetch(`/api/state?site=${state.siteId}`, { cache: 'no-store' });
     if (r.ok) setState(await r.json());
   }, []);
 
@@ -277,7 +325,7 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
     setAuditing(true);
     setElapsed(0);
     try {
-      const r = await fetch('/api/audit', { method: 'POST' });
+      const r = await fetch(`/api/audit?site=${state.siteId}`, { method: 'POST' });
       const j = (await r.json()) as { run?: RunRecord; error?: string };
       if (!r.ok || !j.run?.ok) throw new Error(j.run?.error || j.error || `HTTP ${r.status}`);
       const run = j.run;
@@ -303,7 +351,7 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
     if (!c.eventKey) return;
     setAccepting(c.eventKey);
     try {
-      const r = await fetch('/api/accept', {
+      const r = await fetch(`/api/accept?site=${state.siteId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ eventKey: c.eventKey }),
@@ -321,7 +369,7 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
 
   async function acceptBaseline() {
     if (!confirm('Accept the site as it is now as the new ideal baseline? All open issues will be cleared.')) return;
-    const r = await fetch('/api/baseline', { method: 'POST' });
+    const r = await fetch(`/api/baseline?site=${state.siteId}`, { method: 'POST' });
     const j = await r.json();
     setToast(r.ok ? { kind: 'ok', text: 'Baseline updated to the latest audit.' } : { kind: 'err', text: j.error });
     refresh();
@@ -346,6 +394,7 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
     return m;
   }, [events]);
 
+  const isPenthouse = state.siteId === 'penthouse';
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     const order = Object.keys(CATEGORY_LABELS);
@@ -358,8 +407,10 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
       .filter((e) => hotel === 'all' || e.hotel === hotel)
       .filter((e) => !issuesOnly || issueKeys.has(e.key) || ['broken', 'error'].includes(links[e.url]?.status ?? ''))
       .filter((e) => !q || `${e.title} ${e.venue} ${e.description}`.toLowerCase().includes(q))
-      .sort((a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title));
-  }, [events, cat, hotel, query, issuesOnly, issueKeys, links]);
+      .sort((a, b) =>
+        isPenthouse ? dateKey(a.date) - dateKey(b.date) || a.title.localeCompare(b.title) : rank(a) - rank(b) || a.title.localeCompare(b.title),
+      );
+  }, [events, cat, hotel, query, issuesOnly, issueKeys, links, isPenthouse]);
 
   const tickerItems = [
     `${liveCount} live events`,
@@ -383,7 +434,7 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
               <path d="M0 0 10 6 0 12z" fill="currentColor" />
             </svg>
           </div>
-          <div className="mast-title">Festive site monitor</div>
+          <div className="mast-title">Events monitor</div>
           <button className="mast-cta" onClick={runAudit} disabled={isAuditing}>
             {isAuditing ? (
               <>
@@ -415,10 +466,28 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
 
       <main className="wrap">
         <section className="hero">
+          <nav className="tabbar site-tabs" aria-label="Sites">
+            <a href="/" className={!isPenthouse ? 'active' : ''} aria-current={!isPenthouse ? 'page' : undefined}>
+              Festive
+            </a>
+            <a href="/penthouse" className={isPenthouse ? 'active' : ''} aria-current={isPenthouse ? 'page' : undefined}>
+              The Penthouse
+            </a>
+          </nav>
           <h1>
-            Festive site monitor
-            <br />
-            for FIVE Hotels &amp; Resorts in Dubai
+            {isPenthouse ? (
+              <>
+                The Penthouse events
+                <br />
+                booking &amp; checkout checks
+              </>
+            ) : (
+              <>
+                Festive site monitor
+                <br />
+                for FIVE Hotels &amp; Resorts in Dubai
+              </>
+            )}
           </h1>
           <div className="hero-actions">
             <button className="btn btn-dark btn-lg" onClick={runAudit} disabled={isAuditing}>
@@ -475,9 +544,11 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
             <div className="kpi-label">Live events</div>
             <div className="kpi-value">{liveCount}</div>
             <div className="kpi-sub">
-              {Object.entries(hotels)
-                .map(([h, n]) => `${hotelLabel(h).replace('FIVE ', '')} ${n}`)
-                .join(' · ') || '—'}
+              {isPenthouse
+                ? `${events.filter((e) => e.onHomepage && e.checkout).length} with a verified checkout`
+                : Object.entries(hotels)
+                    .map(([h, n]) => `${hotelLabel(h).replace('FIVE ', '')} ${n}`)
+                    .join(' · ') || '—'}
             </div>
           </div>
           <div className={`kpi ${critical ? 'kpi-bad' : state.deviations.length ? 'kpi-warn' : state.latest ? 'kpi-good' : ''}`}>
@@ -577,6 +648,7 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
               <input className="search" type="search" placeholder="Search events…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search events" />
             </div>
           </div>
+          {!isPenthouse && (
           <div className="filter-row">
             <div className="tabbar" role="tablist" aria-label="Hotel">
               {[['all', 'All hotels'], ...Object.entries(HOTEL_LABELS)].map(([k, v]) => (
@@ -593,6 +665,7 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
               ))}
             </div>
           </div>
+          )}
 
           {events.length === 0 ? (
             <p className="empty">No data yet. Run an audit.</p>
@@ -615,19 +688,33 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
             <div className="table-wrap">
               <table className="ev-table">
                 <thead>
-                  <tr>
-                    <th>Status</th>
-                    <th>Event</th>
-                    <th>Category</th>
-                    <th>Hotel</th>
-                    <th>Date</th>
-                    <th className="num">Price (AED)</th>
-                  </tr>
+                  {isPenthouse ? (
+                    <tr>
+                      <th>Page</th>
+                      <th>Event page</th>
+                      <th>Date</th>
+                      <th>Checkout opens (BUY NOW)</th>
+                      <th>Booking buttons checked</th>
+                    </tr>
+                  ) : (
+                    <tr>
+                      <th>Status</th>
+                      <th>Event</th>
+                      <th>Category</th>
+                      <th>Hotel</th>
+                      <th>Date</th>
+                      <th className="num">Price (AED)</th>
+                    </tr>
+                  )}
                 </thead>
                 <tbody>
-                  {rows.map((e) => (
-                    <EventRow key={e.key} e={e} link={links[e.url]} issue={issueKeys.has(e.key)} />
-                  ))}
+                  {rows.map((e) =>
+                    isPenthouse ? (
+                      <PenthouseRow key={e.key} e={e} link={links[e.url]} issue={issueKeys.has(e.key)} />
+                    ) : (
+                      <EventRow key={e.key} e={e} link={links[e.url]} issue={issueKeys.has(e.key)} />
+                    ),
+                  )}
                 </tbody>
               </table>
             </div>
@@ -642,7 +729,7 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
             <path d="M0 0 10 6 0 12z" fill="currentColor" />
           </svg>
         </div>
-        <span>Festive site monitor · internal tool</span>
+        <span>Events monitor · internal tool</span>
       </footer>
 
       {showSchedule && (

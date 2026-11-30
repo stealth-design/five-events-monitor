@@ -19,6 +19,19 @@ Dashboard that audits https://festive.fivehotelsandresorts.com and notifies you 
 
 Links answering 403/429 (the site's firewall) show as "couldn't verify" and never trigger alerts.
 
+## The Penthouse (`/penthouse`)
+Checks every event on thepenthouse.co/dubai/events and follows each booking button on the event's own page:
+
+| Button | Checked |
+|---|---|
+| **BUY NOW / Book tickets** | The page's hidden `event-id` is looked up in the Penthouse ticket feed (the same data the page uses to build its Fourvenues checkout) — the checkout's event **name and date must match the page** |
+| **Book VIP Zone** | `vip.thepenthouse.co` is opened — it must show the **same event and date** (an empty VIP page is flagged) |
+| **SevenRooms buttons** (`sevn.ly`) | Opened — the experience name must match the event (warning if not) |
+
+Also flagged: events **on sale with no page** on the website, pages whose checkout event is no longer on sale, and broken booking links.
+
+Failed checks are open issues from the first audit (not absorbed into the baseline) until fixed or **✓ Accept**ed. New weekly events that pass every check join the baseline automatically; past events drop off after their date. Both sites run on the same schedule.
+
 ## Run locally
 ```bash
 npm install

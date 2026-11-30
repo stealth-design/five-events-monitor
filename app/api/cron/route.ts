@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse, after } from 'next/server';
 import { runAudit } from '@/lib/audit';
 import { claimDueRun } from '@/lib/schedule';
+import { SITE_IDS } from '@/lib/sites';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -29,11 +30,14 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ skipped: true, reason: 'Not due yet (or schedule is off)' });
   }
 
+  // Every site is audited on the same schedule, one after the other.
   after(async () => {
-    try {
-      await runAudit('scheduled');
-    } catch (err) {
-      console.error('Scheduled audit did not run:', err instanceof Error ? err.message : err);
+    for (const site of SITE_IDS) {
+      try {
+        await runAudit(site, 'scheduled');
+      } catch (err) {
+        console.error(`Scheduled ${site} audit did not run:`, err instanceof Error ? err.message : err);
+      }
     }
   });
   return NextResponse.json({ started: true });
