@@ -30,7 +30,7 @@ const show = (v: string) => (v ? `“${v.length > 140 ? v.slice(0, 140) + '…' 
 export function diffSnapshots(
   from: Snapshot,
   to: Snapshot,
-  { wpEdits = true, now = new Date() }: { wpEdits?: boolean; now?: Date } = {},
+  { wpEdits = true, fixes = true, now = new Date() }: { wpEdits?: boolean; fixes?: boolean; now?: Date } = {},
 ): Change[] {
   const changes: Change[] = [];
   const removedUrls = new Set<string>();
@@ -173,7 +173,7 @@ export function diffSnapshots(
       if (before.has(p.id)) continue;
       changes.push({ type: 'check_failed', severity: p.severity, eventKey: key, title: `${p.title}: ${eventName(e)}`, detail: p.message, url: p.url ?? e.url });
     }
-    if (!from.events[key]) continue;
+    if (!from.events[key] || !fixes) continue;
     for (const p of before.values()) {
       if (now.has(p.id)) continue;
       changes.push({ type: 'check_passed', severity: 'info', eventKey: key, title: `Fixed: ${p.title.toLowerCase()} – ${eventName(e)}`, detail: 'This check passes now.', url: e.url });

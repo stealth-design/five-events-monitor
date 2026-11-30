@@ -394,7 +394,8 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
     return m;
   }, [events]);
 
-  const isPenthouse = state.siteId === 'penthouse';
+  // Venue sites (Penthouse, Bohemia) share the booking-check layout.
+  const isPenthouse = state.siteId !== 'festive';
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     const order = Object.keys(CATEGORY_LABELS);
@@ -467,27 +468,16 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
       <main className="wrap">
         <section className="hero">
           <nav className="tabbar site-tabs" aria-label="Sites">
-            <a href="/" className={!isPenthouse ? 'active' : ''} aria-current={!isPenthouse ? 'page' : undefined}>
-              Festive
-            </a>
-            <a href="/penthouse" className={isPenthouse ? 'active' : ''} aria-current={isPenthouse ? 'page' : undefined}>
-              The Penthouse
-            </a>
+            {state.sites.map((s) => (
+              <a key={s.id} href={s.path} className={s.id === state.siteId ? 'active' : ''} aria-current={s.id === state.siteId ? 'page' : undefined}>
+                {s.tab}
+              </a>
+            ))}
           </nav>
           <h1>
-            {isPenthouse ? (
-              <>
-                The Penthouse events
-                <br />
-                booking &amp; checkout checks
-              </>
-            ) : (
-              <>
-                Festive site monitor
-                <br />
-                for FIVE Hotels &amp; Resorts in Dubai
-              </>
-            )}
+            {state.heading[0]}
+            <br />
+            {state.heading[1]}
           </h1>
           <div className="hero-actions">
             <button className="btn btn-dark btn-lg" onClick={runAudit} disabled={isAuditing}>

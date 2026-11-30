@@ -3,7 +3,7 @@ import { hasEnded } from './dates';
 import { diffSnapshots } from './diff';
 import { checkLinks, isBad } from './links';
 import { notifierStatus, notify } from './notify';
-import { collectPenthouse } from './penthouse';
+import { VENUES, collectVenue } from './venue';
 import { getSchedule } from './schedule';
 import { collectEvents } from './scrape';
 import { SITES, type SiteConfig } from './sites';
@@ -51,7 +51,7 @@ async function pushRun(site: SiteConfig, run: RunRecord) {
 }
 
 async function collect(site: SiteConfig): Promise<{ events: Record<string, EventRecord>; links: Record<string, LinkResult> }> {
-  if (site.id === 'penthouse') return collectPenthouse();
+  if (site.id === 'penthouse' || site.id === 'bohemia') return collectVenue(VENUES[site.id]);
   const events = await collectEvents();
   return { events, links: await checkLinks(urlsFor(Object.values(events))) };
 }
@@ -107,7 +107,7 @@ export async function runAudit(siteId: SiteId, trigger: RunRecord['trigger']): P
     if (baselineChanged) await setJSON(key(site, 'baseline'), ref);
 
     const changes = previous ? diffSnapshots(previous, snapshot, { now }) : [];
-    const deviations = diffSnapshots(ref, snapshot, { wpEdits: false, now });
+    const deviations = diffSnapshots(ref, snapshot, { wpEdits: false, fixes: false, now });
     await setJSON(key(site, 'latest'), snapshot);
 
     // Expected housekeeping is shown on the dashboard but never alerted on.
@@ -206,9 +206,11 @@ export async function getDashboardState(siteId: SiteId): Promise<DashboardState>
   return {
     siteId,
     siteName: site.name,
+    sites: Object.values(SITES).map((s) => ({ id: s.id, tab: s.tab, path: s.path })),
+    heading: site.heading,
     baseline,
     latest,
-    deviations: baseline && latest ? diffSnapshots(baseline, latest, { wpEdits: false }) : [],
+    deviations: baseline && latest ? diffSnapshots(baseline, latest, { wpEdits: false, fixes: false }) : [],
     runs: runs ?? [],
     schedule,
     running,

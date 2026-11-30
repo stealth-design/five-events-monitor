@@ -115,11 +115,14 @@ export interface Schedule {
   updatedAt?: string;
 }
 
-export type SiteId = 'festive' | 'penthouse';
+export type SiteId = 'festive' | 'penthouse' | 'bohemia';
 
 export interface DashboardState {
   siteId: SiteId;
   siteName: string;
+  /** All sites, for the tabs */
+  sites: { id: SiteId; tab: string; path: string }[];
+  heading: [string, string];
   baseline: Snapshot | null;
   latest: Snapshot | null;
   deviations: Change[];

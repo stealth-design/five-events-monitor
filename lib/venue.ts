@@ -4,17 +4,53 @@ import { clean, decode } from './scrape';
 import type { EventRecord, LinkResult, LinkStatus, Problem } from './types';
 
 /**
- * The Penthouse (thepenthouse.co, Webflow). For every event page it checks that
+ * Venue sites (The Penthouse, Bohemia — same Webflow setup). For every event page it checks that
  * each booking button lands on the same event:
- *  - BUY NOW / BOOK TICKETS: the page's hidden `event-id` is looked up in the site's own
- *    ticket feed; the checkout (Fourvenues) is built from that feed entry → name + date must match.
- *  - BOOK VIP ZONE: vip.thepenthouse.co/?external_id=… is opened; its title must show the same event + date.
- *  - SevenRooms buttons (sevn.ly): opened; the experience name must match.
- * Uses only pages and data the Penthouse site itself serves to visitors.
+ *  - BUY NOW / BOOK TICKETS: the page's hidden `event-id` is looked up in the venue's own ticket feed
+ *    (the public data the page itself loads to build its checkout) → name + date must match the page.
+ *  - BOOK VIP ZONE: the VIP booking page is opened; it must show the same event + date.
+ *  - SevenRooms buttons (sevn.ly): opened; the experience must match the event.
+ * Uses only pages and data the venue site serves to every visitor — no logins, no private APIs.
  */
-export const PENTHOUSE_SITE = 'https://www.thepenthouse.co';
-const LISTING = `${PENTHOUSE_SITE}/dubai/events`;
-const FEED = 'https://penthouseweb.fivepachaworkers.com/';
+export interface VenueConfig {
+  site: string;
+  listingPath: string;
+  feed: string;
+  vipHost: string;
+  /** Words too generic to tell events apart at this venue (e.g. its own name) */
+  stopWords: string[];
+  /** Booking destinations whose name differs from the event on purpose (confirmed with the team) */
+  intendedBookings: { page: RegExp; booking: RegExp }[];
+}
+
+export const VENUES = {
+  penthouse: {
+    site: 'https://www.thepenthouse.co',
+    listingPath: '/dubai/events',
+    feed: 'https://penthouseweb.fivepachaworkers.com/',
+    vipHost: 'vip.thepenthouse.co',
+    stopWords: ['penthouse'],
+    // Ladies Nights are booked through the Ahlan Dubai partnership experience.
+    intendedBookings: [{ page: /ladies\s*night/i, booking: /ahlan\s*dubai/i }],
+  },
+  bohemia: {
+    site: 'https://www.bohemiadubai.com',
+    listingPath: '/events',
+    feed: 'https://bohemiaweb.fivepachaworkers.com/',
+    vipHost: 'vip.bohemiadubai.com',
+    stopWords: ['bohemia', 'beach', 'presents'],
+    // Confirmed intended (30 Nov 2026):
+    intendedBookings: [
+      // Christmas Special is booked through the SevenRooms experience named after the day.
+      { page: /christmas/i, booking: /25\s*dec/i },
+      // Sunday Brunch is booked through the "Bohemia Chill" experience.
+      { page: /sunday\s*brunch/i, booking: /bohemia\s*chill/i },
+      // Pilates & Brunch sessions are SevenRooms experiences named by date, e.g. "14 Jan, 11 AM – 5 PM".
+      { page: /pilates/i, booking: /^\d{1,2}\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i },
+    ],
+  },
+} satisfies Record<string, VenueConfig>;
+
 const CONCURRENCY = 3;
 const DELAY_MS = 350;
 
@@ -60,9 +96,9 @@ function toLink(url: string, f: Fetched): LinkResult {
 
 // ---------- name / date matching ----------
 const STOP = new Set(
-  'the at every from night dubai dubais penthouse of and a in pm 10pm 8pm club s th st nd rd vip booking january february march april may june july august september october november december'.split(' '),
+  'the at every from night dubai dubais of and a in pm 1pm 7pm 10pm 8pm club s th st nd rd vip booking monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december'.split(' '),
 );
-function tokens(s: string): Set<string> {
+function tokens(s: string, extraStop: string[] = []): Set<string> {
   return new Set(
     s
       .toLowerCase()
@@ -70,28 +106,19 @@ function tokens(s: string): Set<string> {
       .replace(/[̀-ͯ]/g, '')
       .replace(/[’']/g, '')
       .match(/[a-z0-9]+/g)
-      ?.filter((t) => !STOP.has(t) && !/^\d+$/.test(t)) ?? [],
+      ?.filter((t) => !STOP.has(t) && !extraStop.includes(t) && !/^\d+$/.test(t)) ?? [],
   );
 }
 /** Share of the shorter name's words found in the other (0–1). */
-export function nameMatch(a: string, b: string): number {
-  const A = tokens(a);
-  const B = tokens(b);
+export function nameMatch(a: string, b: string, extraStop: string[] = []): number {
+  const A = tokens(a, extraStop);
+  const B = tokens(b, extraStop);
   if (!A.size || !B.size) return 0;
   let hit = 0;
   for (const t of A) if (B.has(t)) hit++;
   return hit / Math.min(A.size, B.size);
 }
 const NAME_OK = 0.5;
-
-/**
- * Booking destinations whose name differs from the event on purpose (confirmed with the team).
- * page = event page title, booking = SevenRooms experience name.
- */
-const INTENDED_BOOKINGS: { page: RegExp; booking: RegExp }[] = [
-  // Ladies Nights are booked through the Ahlan Dubai partnership experience.
-  { page: /ladies\s*night/i, booking: /ahlan\s*dubai/i },
-];
 
 /** → "2026-12-02" */
 function isoFromFeed(d?: string): string | undefined {
@@ -112,13 +139,15 @@ function display(iso?: string): string {
   return `${dow} ${String(d).padStart(2, '0')} ${MONTHS[m - 1]} ${y}`;
 }
 const fvCode = (e?: FeedEvent) => e?.iframe?.tag_url?.split('/').pop() ?? '';
+/** How the checkout is identified: Fourvenues code (Penthouse) or just "Fourvenues checkout" (Bohemia builds it from the event slug). */
+const checkoutRef = (e?: FeedEvent) => (fvCode(e) ? `Fourvenues ${fvCode(e)}` : 'Fourvenues checkout');
 
 // ---------- page parsing ----------
 interface Button {
   label: string;
   url: string;
 }
-function ownButtons(html: string, pageUrl: string): Button[] {
+function ownButtons(html: string, pageUrl: string, site: string): Button[] {
   const out: Button[] = [];
   const seen = new Set<string>();
   // Scripts contain "<a" fragments of their own — only look at real markup.
@@ -128,13 +157,13 @@ function ownButtons(html: string, pageUrl: string): Button[] {
     const cls = /class="([^"]*)"/.exec(attrs)?.[1] ?? '';
     // "Other events" cards at the bottom use these classes; hidden elements carry w-condition-invisible.
     if (/event-link-2|button-white-2|w-condition-invisible/.test(cls)) continue;
-    let label = clean(m[2]).replace(/\s*[êÊ]\s*$/, '').trim();
+    let label = clean(m[2]).replace(/\s*[êÊ]\s*/g, ' ').replace(/\s+/g, ' ').trim();
     // Desktop + mobile copies of the same text: "BOOK VIP ZONE FROM BOOK VIP ZONE FROM" → once.
     const half = /^(.+?)\s+\1$/.exec(label);
     if (half) label = half[1];
     if (!/book|buy|ticket|reserv/i.test(label)) continue;
     let href = decode(/href="([^"]*)"/.exec(attrs)?.[1] ?? '');
-    if (href.startsWith('/')) href = PENTHOUSE_SITE + href;
+    if (href.startsWith('/')) href = site + href;
     if (!href || href === '#' || href.startsWith('#')) href = `${pageUrl}#tickets`;
     const k = `${label}|${href}`;
     if (!seen.has(k)) {
@@ -160,18 +189,21 @@ async function pool<T, R>(items: T[], fn: (t: T) => Promise<R>): Promise<R[]> {
   return out;
 }
 
-export async function collectPenthouse(): Promise<{ events: Record<string, EventRecord>; links: Record<string, LinkResult> }> {
-  const [listing, feedRes] = await Promise.all([fetchPage(LISTING), fetchPage(FEED, 'application/json')]);
-  if (listing.status !== 200) throw new Error(`Penthouse events page returned HTTP ${listing.status}`);
-  const slugs = [...new Set([...listing.body.matchAll(/href="\/dubai\/events\/([^"#?]+)"/g)].map((m) => m[1]))];
-  if (!slugs.length) throw new Error('No events found on thepenthouse.co/dubai/events — layout changed or request blocked');
+export async function collectVenue(v: VenueConfig): Promise<{ events: Record<string, EventRecord>; links: Record<string, LinkResult> }> {
+  const LISTING = v.site + v.listingPath;
+  const stop = v.stopWords;
+  const [listing, feedRes] = await Promise.all([fetchPage(LISTING), fetchPage(v.feed, 'application/json')]);
+  if (listing.status !== 200) throw new Error(`${LISTING} returned HTTP ${listing.status}`);
+  const pathRe = new RegExp(`href="(?:${v.site.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})?${v.listingPath}/([^"#?]+)"`, 'g');
+  const slugs = [...new Set([...listing.body.matchAll(pathRe)].map((m) => m[1]))];
+  if (!slugs.length) throw new Error(`No events found on ${LISTING} — layout changed or request blocked`);
   let feedList: FeedEvent[] = [];
   try {
     feedList = feedRes.status === 200 ? (JSON.parse(feedRes.body) as FeedEvent[]) : [];
   } catch {
     feedList = [];
   }
-  if (!feedList.length) throw new Error(`Penthouse ticket feed unavailable (HTTP ${feedRes.status}) — can't verify checkouts`);
+  if (feedRes.status !== 200) throw new Error(`Ticket feed unavailable (HTTP ${feedRes.status}) — can't verify checkouts`);
   const feed = new Map(feedList.map((e) => [e.event_id, e]));
 
   const links: Record<string, LinkResult> = { [LISTING]: toLink(LISTING, listing) };
@@ -184,8 +216,8 @@ export async function collectPenthouse(): Promise<{ events: Record<string, Event
   const destinations = new Set<string>();
   const parsed = pages.map((p) => {
     const html = p.res.body;
-    const buttons = p.res.status === 200 ? ownButtons(html, p.url) : [];
-    for (const b of buttons) if (!b.url.startsWith(PENTHOUSE_SITE)) destinations.add(b.url);
+    const buttons = p.res.status === 200 ? ownButtons(html, p.url, v.site) : [];
+    for (const b of buttons) if (!b.url.startsWith(v.site)) destinations.add(b.url);
     return { ...p, html, buttons };
   });
   await pool([...destinations], async (u) => external.set(u, await fetchPage(u)));
@@ -197,7 +229,7 @@ export async function collectPenthouse(): Promise<{ events: Record<string, Event
     links[p.url] = toLink(p.url, p.res);
     const problems: Problem[] = [];
     const h1 = clean(/<h1[^>]*>([\s\S]*?)<\/h1>/.exec(p.html)?.[1] ?? '') || p.slug;
-    const eventId = /<body[^>]*\sevent-id="([^"]*)"/.exec(p.html)?.[1] ?? '';
+    const eventId = [...p.html.matchAll(/\sevent-id="([^"]+)"/g)].map((m) => m[1])[0] ?? '';
     const ev = eventId ? feed.get(eventId) : undefined;
     if (ev) usedFeedIds.add(ev.event_id);
     const pageIso = isoFromSlug(p.slug);
@@ -205,6 +237,8 @@ export async function collectPenthouse(): Promise<{ events: Record<string, Event
 
     if (p.res.status !== 200) {
       problems.push({ id: 'page', severity: 'critical', title: 'Event page not loading', message: `The page returns ${p.res.status || 'no response'}.` });
+    } else if (!eventId && p.buttons.some((b) => !b.url.startsWith(v.site))) {
+      // Booked another way (e.g. SevenRooms tables for weekly days) — nothing to check out.
     } else if (!eventId) {
       problems.push({ id: 'no-event-id', severity: 'critical', title: 'No checkout linked', message: 'The page has no ticketing event ID, so BUY NOW and VIP booking can’t open a checkout.' });
     } else if (!ev) {
@@ -220,23 +254,23 @@ export async function collectPenthouse(): Promise<{ events: Record<string, Event
           id: 'checkout-date',
           severity: 'critical',
           title: 'BUY NOW opens a different date',
-          message: `Page is for ${display(pageIso)}, but its checkout sells “${ev.name}” on ${display(feedIso)} (Fourvenues ${fvCode(ev)}).`,
+          message: `Page is for ${display(pageIso)}, but its checkout sells “${ev.name}” on ${display(feedIso)} (${checkoutRef(ev)}).`,
         });
       }
-      const score = nameMatch(h1, ev.name);
+      const score = nameMatch(h1, ev.name, stop);
       if (score < NAME_OK) {
         problems.push({
           id: 'checkout-name',
           severity: 'critical',
           title: 'BUY NOW opens a different event',
-          message: `Page “${h1}” checks out “${ev.name}” (${display(feedIso)}, Fourvenues ${fvCode(ev)}).`,
+          message: `Page “${h1}” checks out “${ev.name}” (${display(feedIso)}, ${checkoutRef(ev)}).`,
         });
       }
     }
 
     // Booking buttons
     for (const b of p.buttons) {
-      if (b.url.includes('vip.thepenthouse.co')) {
+      if (b.url.includes(v.vipHost)) {
         const xid = /external_id=([a-z0-9]+)/i.exec(b.url)?.[1] ?? '';
         const res = external.get(b.url);
         if (res) links[b.url] = toLink(b.url, res);
@@ -255,7 +289,7 @@ export async function collectPenthouse(): Promise<{ events: Record<string, Event
             message: `The VIP button uses event ${xid}${feed.get(xid) ? ` (“${feed.get(xid)!.name}”)` : ''}, not this page’s event.`,
             url: b.url,
           });
-        } else if (res && res.status === 200 && (!vipIso || /^The Penthouse VIP Booking$/i.test(vipName))) {
+        } else if (res && res.status === 200 && !vipIso) {
           problems.push({ id: 'vip-empty', severity: 'critical', title: 'BOOK VIP shows no event', message: 'The VIP booking page opens without an event to book.', url: b.url });
         } else if (vipIso && (pageIso ?? feedIso) && vipIso !== (pageIso ?? feedIso)) {
           problems.push({
@@ -265,24 +299,28 @@ export async function collectPenthouse(): Promise<{ events: Record<string, Event
             message: `VIP booking is for “${vipName}” on ${display(vipIso)}, but the page is for ${display(pageIso ?? feedIso)}.`,
             url: b.url,
           });
-        } else if (vipName && nameMatch(h1, vipName) < NAME_OK) {
+        } else if (vipName && nameMatch(h1, vipName, stop) < NAME_OK) {
           problems.push({ id: 'vip-name', severity: 'critical', title: 'BOOK VIP opens a different event', message: `Page “${h1}” → VIP booking “${vipName}”.`, url: b.url });
         }
       } else if (/sevn\.ly|sevenrooms\.com/.test(b.url)) {
         const res = external.get(b.url);
         if (res) links[b.url] = toLink(b.url, res);
-        const name = clean(/<title>([\s\S]*?)<\/title>/.exec(res?.body ?? '')?.[1] ?? '').replace(/^The Penthouse\s*\|\s*/i, '');
-        const intended = INTENDED_BOOKINGS.some((r) => r.page.test(h1) && r.booking.test(name));
-        if (res?.status === 200 && name && !intended && nameMatch(h1, name) < NAME_OK) {
+        const title = clean(/<title>([\s\S]*?)<\/title>/.exec(res?.body ?? '')?.[1] ?? '').replace(/^[^|]*\|\s*/, '');
+        // e.g. sevenrooms.com/experiences/Bohemiabeachclub/lost-at-bohemia-4542461482582016 → "lost at bohemia"
+        const fromUrl = (/\/experiences\/[^/]+\/([^/?#]+)/.exec(res?.finalUrl ?? '')?.[1] ?? '').replace(/-\d+$/, '').replace(/-/g, ' ');
+        const name = title || fromUrl;
+        const intended = v.intendedBookings.some((r) => r.page.test(h1) && (r.booking.test(title) || r.booking.test(fromUrl)));
+        const matches = Math.max(nameMatch(h1, title, stop), nameMatch(h1, fromUrl, stop)) >= NAME_OK;
+        if (res?.status === 200 && name && !intended && !matches) {
           problems.push({
             id: `booking-name:${b.url}`,
             severity: 'warning',
             title: `“${b.label}” books a different experience`,
-            message: `Page “${h1}” → SevenRooms “${name}”.`,
+            message: `Page “${h1}” → SevenRooms “${fromUrl || title}”${title && fromUrl ? ` (${title})` : ''}.`,
             url: res.finalUrl,
           });
         }
-      } else if (!b.url.startsWith(PENTHOUSE_SITE)) {
+      } else if (!b.url.startsWith(v.site)) {
         const res = external.get(b.url);
         if (res) links[b.url] = toLink(b.url, res);
       }
@@ -304,8 +342,8 @@ export async function collectPenthouse(): Promise<{ events: Record<string, Event
       onHomepage: true,
       inApi: !!ev,
       rolling: !pageIso || undefined,
-      checkout: ev ? `${ev.name} · ${display(feedIso)} · Fourvenues ${fvCode(ev)}` : '',
-      bookings: p.buttons.map((b) => b.label),
+      checkout: ev ? `${ev.name} · ${display(feedIso)} · ${checkoutRef(ev)}` : '',
+      bookings: [...new Set(p.buttons.map((b) => b.label))],
       problems,
     };
   }
@@ -321,7 +359,7 @@ export async function collectPenthouse(): Promise<{ events: Record<string, Event
   // 3. On sale in the ticket feed, but no page on the website (upcoming only)
   for (const ev of feedList) {
     if (usedFeedIds.has(ev.event_id)) continue;
-    if (rollingNames.some((n) => nameMatch(n, ev.name) >= 0.8)) continue;
+    if (rollingNames.some((n) => nameMatch(n, ev.name, stop) >= 0.8)) continue;
     const iso = isoFromFeed(ev.date);
     const rec: EventRecord = {
       key: `on-sale-${fvCode(ev) || ev.event_id}`,
@@ -337,13 +375,13 @@ export async function collectPenthouse(): Promise<{ events: Record<string, Event
       onHomepage: false,
       inApi: true,
       transient: true,
-      checkout: `${ev.name} · ${display(iso)} · Fourvenues ${fvCode(ev)}`,
+      checkout: `${ev.name} · ${display(iso)} · ${checkoutRef(ev)}`,
       problems: [
         {
           id: 'no-page',
           severity: 'warning',
           title: 'On sale with no page',
-          message: `Tickets for “${ev.name}” on ${display(iso)} are on sale (Fourvenues ${fvCode(ev)}), but the website has no page for it.`,
+          message: `Tickets for “${ev.name}” on ${display(iso)} are on sale (${checkoutRef(ev)}), but the website has no page for it.`,
         },
       ],
     };
