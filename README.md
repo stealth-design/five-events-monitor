@@ -59,6 +59,13 @@ Checks every card on palmjumeirah.fivehotelsandresorts.com/experience-five/ — 
 
 Failed checks and broken links found on a site's first audit are open issues too — they're never absorbed into the baseline. Scheduled runs audit all sites in parallel (~1.5 min).
 
+## Across sites (`/across-sites`)
+The same event promoted on several sites (festive, FIVE Palm, The Penthouse, Bohemia, Playa Pacha / Pacha ICONS) must say the same thing everywhere. Runs after the five site audits, from their data (no extra requests).
+
+- **Matching:** one site links to another's event page (after redirects), or — for the hotel's own events on festive + FIVE Palm — same date and a strong name + venue match (one-to-one).
+- **Compared:** name, date, start time, "from" price (flagged for review — accept if intended), description, SEO title, meta description, share title / description (copy must be identical; a card teaser that is an exact excerpt of the full copy counts as identical), plus missing / placeholder share images, copy reused from another event, and events promoted on festive / FIVE Palm that the venue no longer lists.
+- **Screen:** one row per shared event; **▸ Compare** opens a field-by-field table per site with differences highlighted.
+
 ### Data sources (all public — what a visitor's browser loads; no logins or private APIs)
 | Site | Read |
 |---|---|

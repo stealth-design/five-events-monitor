@@ -1,4 +1,5 @@
 import { BROWSER_HEADERS } from './config';
+import { startTime } from './details';
 import { descriptionProblems, hasEnded, weekdayProblems } from './dates';
 import { clean, decode } from './scrape';
 import type { EventRecord, LinkResult, Problem } from './types';
@@ -40,7 +41,22 @@ export const HUBS = {
     // Confirmed intended (Dec 2026): Fashion Ladies Night's WhatsApp asks about the Club Hits & Premium Sips Ladies Night.
     intendedWhatsApp: [{ card: /fashion\s+ladies\s+night/i, message: /club\s+hits/i }],
   },
+  fiveluxe: {
+    url: 'https://luxejbr.fivehotelsandresorts.com/experience-five/',
+    stopWords: ['five', 'luxe', 'jbr', 'dubai', 'the', 'at'],
+    intended: [],
+    showMore: { action: 'event_listing_filter', pageSize: 6 },
+  },
+  fivejvc: {
+    url: 'https://jumeirahvillage.fivehotelsandresorts.com/experience-five/',
+    stopWords: ['five', 'jumeirah', 'village', 'jvc', 'dubai', 'the', 'at'],
+    intended: [],
+    showMore: { action: 'event_listing_filter', pageSize: 6 },
+  },
 } satisfies Record<string, HubConfig>;
+
+export const HUB_IDS = ['fivepalm', 'fiveluxe', 'fivejvc'] as const;
+export const isHub = (id: string): id is (typeof HUB_IDS)[number] => (HUB_IDS as readonly string[]).includes(id);
 
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 const NAME_OK = 0.5;
@@ -208,7 +224,8 @@ export async function collectHub(h: HubConfig): Promise<{ events: Record<string,
       // SevenRooms experiences named only by dates ("Available from 18 November to 30 December") say nothing about the event.
       const generic =
         ![...tokens(name, [...stop, 'available', 'from', 'to', 'until', 'throughout', 'daily', 'every'])].filter((t) => !/^\d+(am|pm)?$/.test(t)).length ||
-        /^(events?|home|menu|offers|what'?s on)$/i.test(name.trim());
+        /^(events?|home|menu|offers|what'?s on)$/i.test(name.trim()) ||
+        (/\bevents?\s*$/i.test(name.trim()) && name.trim().split(/\s+/).length <= 4); // "Soul Street Events"
       const score = Math.max(nameMatch(want, name, stop), nameMatch(want, alt, stop), nameMatch(c.title, name, stop));
       if (name && !generic && score < NAME_OK && !intended(name) && !intended(alt)) {
         problems.push({
@@ -233,7 +250,10 @@ export async function collectHub(h: HubConfig): Promise<{ events: Record<string,
 
     // 2. Title link and BOOK NOW go to the same place
     const ownSite = (u: string) => new URL(u).hostname === new URL(h.url).hostname;
-    if (book && titleDest && book.status === 200 && titleDest.status === 200 && !ownSite(titleDest.finalUrl)) {
+    const isBookingPlatform = (u: string) => /sevenrooms\.com|sevn\.ly|fourvenues\.com/i.test(u);
+    const detailsPlusBooking =
+      !!book && !!titleDest && isBookingPlatform(book.finalUrl) && !isBookingPlatform(titleDest.finalUrl) && !problems.some((p) => p.id.startsWith('dest-name:'));
+    if (book && titleDest && book.status === 200 && titleDest.status === 200 && !ownSite(titleDest.finalUrl) && !detailsPlusBooking) {
       const a = noHash(book.finalUrl).replace(/[?].*$/, '').replace(/\/+$/, '');
       const b = noHash(titleDest.finalUrl).replace(/[?].*$/, '').replace(/\/+$/, '');
       if (a !== b) {
@@ -254,7 +274,7 @@ export async function collectHub(h: HubConfig): Promise<{ events: Record<string,
       ['Title link', titleDest],
     ] as const) {
       const sv = /sevenrooms\.com\/experiences\/([^/]+)\//i.exec(f?.finalUrl ?? '')?.[1]?.toLowerCase();
-      if (!sv || !venueWords.length || /group|five/.test(sv)) continue;
+      if (!sv || !venueWords.length || !c.title.includes('|') || /group|five/.test(sv)) continue;
       if (!venueWords.some((w) => sv.includes(w))) {
         problems.push({
           id: `sevenrooms-venue:${label}`,
@@ -305,6 +325,14 @@ export async function collectHub(h: HubConfig): Promise<{ events: Record<string,
       inApi: true,
       checkout: book ? `${destinationName(book).name || book.finalUrl} · ${new URL(book.finalUrl).hostname.replace(/^www\./, '')}` : '',
       bookings: [c.bookLabel, ...(c.whatsapp ? ['WhatsApp'] : [])],
+      details: {
+        name: c.title,
+        iso: cardIso,
+        time: startTime(c.dateText),
+        description: c.description,
+        pageUrl: titleDest?.finalUrl ?? (c.titleUrl || undefined),
+        bookUrl: book?.finalUrl ?? (c.bookUrl || undefined),
+      },
       problems,
     };
 

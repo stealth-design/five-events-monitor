@@ -1,6 +1,8 @@
 import { BROWSER_HEADERS } from './config';
 import { descriptionProblems, hasEnded, shownDateProblem, weekdayProblems } from './dates';
 import { checkLinks } from './links';
+import { within } from './timeout';
+import { pageMeta, startTime } from './details';
 import { clean, decode } from './scrape';
 import type { EventRecord, LinkResult, LinkStatus, Problem } from './types';
 
@@ -76,7 +78,7 @@ interface FeedEvent {
   slug: string;
   date?: string;
   iframe?: { tag_url?: string };
-  prices?: { general_access?: number | null; tickets?: { _id?: string }[] };
+  prices?: { general_access?: number | null; vip_experiences?: number | null; tickets?: { _id?: string }[] };
 }
 
 export interface Fetched {
@@ -86,17 +88,19 @@ export interface Fetched {
 }
 
 export async function fetchPage(url: string, accept = 'text/html'): Promise<Fetched> {
-  try {
-    const r = await fetch(url, {
-      headers: { ...BROWSER_HEADERS, Accept: accept },
-      redirect: 'follow',
-      cache: 'no-store',
-      signal: AbortSignal.timeout(25_000),
-    });
-    return { status: r.status, finalUrl: r.url || url, body: await r.text() };
-  } catch {
-    return { status: 0, finalUrl: url, body: '' };
-  }
+  return within(
+    30_000,
+    async (signal) => {
+      try {
+        const r = await fetch(url, { headers: { ...BROWSER_HEADERS, Accept: accept }, redirect: 'follow', cache: 'no-store', signal });
+        return { status: r.status, finalUrl: r.url || url, body: await r.text() };
+      } catch {
+        return { status: 0, finalUrl: url, body: '' };
+      }
+    },
+    () => ({ status: 0, finalUrl: url, body: '' }),
+    url,
+  );
 }
 
 const linkStatus = (code: number): LinkStatus =>
@@ -532,6 +536,15 @@ export async function collectVenue(v: VenueConfig): Promise<{ events: Record<str
           ? allLinks(p.html, p.res.finalUrl || p.url).filter((u) => u !== p.url && u !== p.res.finalUrl && !p.buttons.some((b) => b.url === u))
           : [],
       problems: problems.filter((x, i) => problems.findIndex((y) => y.id === x.id) === i),
+      details: {
+        name: h1,
+        iso: pageIso ?? feedIso,
+        time: startTime(ev?.date ?? '') ?? startTime(h1),
+        prices: [general, ev?.prices?.vip_experiences].filter((n): n is number => typeof n === 'number' && n > 0),
+        description,
+        ...pageMeta(p.html),
+        pageUrl: p.res.finalUrl || p.url,
+      },
     };
   }
 

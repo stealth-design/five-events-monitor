@@ -66,6 +66,31 @@ function StatusFlag({ link }: { link?: LinkResult }) {
   return <span className="flag flag-bad">● Broken {link.code || ''}</span>;
 }
 
+/** "Festive: “…”" lines → side-by-side comparison, one column per site (site name underlined). */
+function ChangeDetail({ detail }: { detail: string }) {
+  const lines = detail.split('\n').filter(Boolean);
+  const parsed = lines.map((l) => /^([A-Za-z][A-Za-z /]{1,40}):\s+(.*)$/.exec(l));
+  if (lines.length > 1 && parsed.every((m) => m && !/^https?$/i.test(m[1]))) {
+    return (
+      <div className="change-detail cmp-cols" style={{ gridTemplateColumns: `repeat(${lines.length}, minmax(0, 1fr))` }}>
+        {parsed.map((m, i) => (
+          <div key={i} className="cmp-col">
+            <div className="cmp-site">{m![1]}</div>
+            <div>{m![2]}</div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div className="change-detail">
+      {lines.map((l, i) => (
+        <div key={i}>{l}</div>
+      ))}
+    </div>
+  );
+}
+
 function ChangeList({
   changes,
   empty,
@@ -85,7 +110,7 @@ function ChangeList({
           <span className={`badge badge-${c.severity}`}>{TYPE_LABEL[c.type]}</span>
           <div className="change-body">
             <div className="change-title">{c.title}</div>
-            <div className="change-detail">{c.detail}</div>
+            <ChangeDetail detail={c.detail} />
             {c.url && (
               <a className="change-url" href={c.url} target="_blank" rel="noreferrer">
                 {c.url.replace(/^https?:\/\//, '')}
@@ -140,6 +165,103 @@ function dateKey(d: string): number {
   return m ? Number(m[3]) * 10000 + (MON.indexOf(m[2]) + 1) * 100 + Number(m[1]) : 99999999;
 }
 
+const FIELDS: { label: string; pick: (d: NonNullable<EventRecord['crossSites']>[number]) => string | undefined }[] = [
+  { label: 'Name', pick: (d) => d.name },
+  { label: 'Date', pick: (d) => d.iso },
+  { label: 'Start time', pick: (d) => d.time },
+  { label: 'Price (AED)', pick: (d) => (d.prices?.length ? d.prices.map((p) => p.toLocaleString('en-US')).join(' / ') : undefined) },
+  { label: 'Description', pick: (d) => d.description },
+  { label: 'SEO title', pick: (d) => d.seoTitle },
+  { label: 'Meta description', pick: (d) => d.metaDescription },
+  { label: 'Share title', pick: (d) => d.ogTitle },
+  { label: 'Share description', pick: (d) => d.ogDescription },
+  { label: 'Share image', pick: (d) => d.ogImage },
+  { label: 'Page', pick: (d) => d.pageUrl },
+  { label: 'BOOK NOW', pick: (d) => d.bookUrl },
+];
+const squash = (v?: string) => (v ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+/** Across sites: one shared event, expandable into a field-by-field comparison. */
+function CrossRow({ e, issue }: { e: EventRecord; issue: boolean }) {
+  const [open, setOpen] = useState(false);
+  const sites = e.crossSites ?? [];
+  return (
+    <>
+      <tr className={issue ? 'row-issue' : ''}>
+        <td>
+          <button className="link-btn" onClick={() => setOpen(!open)} aria-expanded={open}>
+            {open ? '▾ Hide' : '▸ Compare'}
+          </button>
+        </td>
+        <td>
+          <span className="ev-name">{e.title}</span>
+          <div className="ev-sub">
+            {(e.problems ?? []).map((p) => (
+              <span key={p.id} className={`tag ${p.severity === 'critical' ? 'tag-bad' : 'tag-warn'}`} title={p.message}>
+                {p.title}
+              </span>
+            ))}
+            {!(e.problems ?? []).length && <span className="tag tag-ok">Consistent</span>}
+          </div>
+        </td>
+        <td className="nowrap">{e.date || '—'}</td>
+        <td className="ev-sub-cell">{sites.map((x) => x.siteName).join(' · ')}</td>
+      </tr>
+      {open && (
+        <tr className="cross-detail">
+          <td colSpan={4}>
+            <div className="table-wrap">
+              <table className="cmp-table">
+                <thead>
+                  <tr>
+                    <th />
+                    {sites.map((x) => (
+                      <th key={x.site}>{x.siteName}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {FIELDS.map((f) => {
+                    const vals = sites.map((x) => f.pick(x));
+                    if (vals.every((v) => !v)) return null;
+                    const present = vals.filter(Boolean).map(squash);
+                    const same = present.every((v) => v === present[0]);
+                    return (
+                      <tr key={f.label} className={same ? '' : 'cmp-diff'}>
+                        <th>
+                          {f.label}
+                          {!same && <span className="tag tag-warn">differs</span>}
+                        </th>
+                        {vals.map((v, i) => (
+                          <td key={i}>
+                            {!v ? (
+                              <span className="muted">—</span>
+                            ) : /^https?:\/\//.test(v) && f.label === 'Share image' ? (
+                              <a href={v} target="_blank" rel="noreferrer">
+                                <img className="cmp-img" src={v} alt="" loading="lazy" />
+                              </a>
+                            ) : /^https?:\/\//.test(v) ? (
+                              <a href={v} target="_blank" rel="noreferrer">
+                                {v.replace(/^https?:\/\/(www\.)?/, '')}
+                              </a>
+                            ) : (
+                              v
+                            )}
+                          </td>
+                        ))}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
 function PenthouseRow({ e, link, issue }: { e: EventRecord; link?: LinkResult; issue: boolean }) {
   const [checkoutName, checkoutDate, code] = (e.checkout ?? '').split(' · ');
   return (
@@ -174,6 +296,137 @@ function PenthouseRow({ e, link, issue }: { e: EventRecord; link?: LinkResult; i
       </td>
       <td className="ev-sub-cell">{(e.bookings ?? []).join(' · ') || '—'}</td>
     </tr>
+  );
+}
+
+type SiteProgress = { status: 'waiting' | 'auditing' | 'done' | 'failed'; seconds?: number; note?: string };
+
+/** Across sites: re-audit every site, then compare — with live progress per site. */
+function CompareDialog({ state, onClose, onDone }: { state: DashboardState; onClose: () => void; onDone: () => void }) {
+  const sites = state.sites.filter((s) => s.id !== 'cross');
+  const [phase, setPhase] = useState<'confirm' | 'running' | 'done' | 'error'>('confirm');
+  const [progress, setProgress] = useState<Record<string, SiteProgress>>({});
+  const [result, setResult] = useState<{ events: number; issues: number; changes: number } | null>(null);
+  const [error, setError] = useState('');
+  const [elapsed, setElapsed] = useState(0);
+
+  async function start() {
+    setPhase('running');
+    const t0 = Date.now();
+    setProgress(Object.fromEntries(sites.map((s) => [s.id, { status: 'waiting' }])));
+    const tick = setInterval(() => setElapsed(Date.now() - t0), 1000);
+    // Live progress: each site's own state (running, or a run that finished after we started).
+    const poll = setInterval(async () => {
+      const next: Record<string, SiteProgress> = {};
+      await Promise.all(
+        sites.map(async (s) => {
+          try {
+            const r = await fetch(`/api/state?site=${s.id}`, { cache: 'no-store' });
+            const x = (await r.json()) as DashboardState;
+            const last = x.runs[0];
+            if (last && Date.parse(last.finishedAt) >= t0 - 1000) next[s.id] = { status: last.ok ? 'done' : 'failed', seconds: Math.round(last.durationMs / 1000), note: last.error };
+            else next[s.id] = { status: x.running ? 'auditing' : 'waiting' };
+          } catch {
+            /* keep previous */
+          }
+        }),
+      );
+      setProgress((p) => ({ ...p, ...next }));
+    }, 2500);
+    try {
+      const r = await fetch('/api/compare', { method: 'POST' });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      setProgress(
+        Object.fromEntries(
+          (j.sites as { id: string; ok: boolean; error?: string; durationMs?: number }[]).map((x) => [
+            x.id,
+            { status: x.ok ? 'done' : 'failed', seconds: x.durationMs ? Math.round(x.durationMs / 1000) : undefined, note: x.error },
+          ]),
+        ),
+      );
+      setResult({ events: j.cross.eventCount, issues: j.cross.deviationCount, changes: j.cross.changes.length });
+      setPhase('done');
+      onDone();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setPhase('error');
+    } finally {
+      clearInterval(tick);
+      clearInterval(poll);
+    }
+  }
+
+  const label: Record<SiteProgress['status'], string> = { waiting: 'Waiting…', auditing: 'Auditing…', done: 'Audited', failed: 'Failed' };
+  return (
+    <div className="modal-backdrop" onClick={phase === 'running' ? undefined : onClose}>
+      <div className="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="cmp-title" onClick={(e) => e.stopPropagation()}>
+        <h2 id="cmp-title">Compare across sites</h2>
+        {phase === 'confirm' && (
+          <p className="muted">
+            To compare what’s live right now, every site is audited again first — festive, the three hotels and the three venues, all at
+            once — and then compared. This takes about a minute.
+          </p>
+        )}
+        {phase !== 'confirm' && (
+          <ul className="cmp-progress">
+            {sites.map((s) => {
+              const p = progress[s.id] ?? { status: 'waiting' };
+              return (
+                <li key={s.id} className={`cmp-p-${p.status}`}>
+                  <span className="cmp-p-icon" aria-hidden>
+                    {p.status === 'done' ? '✓' : p.status === 'failed' ? '✕' : p.status === 'auditing' ? <span className="spinner" /> : '·'}
+                  </span>
+                  <span className="cmp-p-name">{s.tab}</span>
+                  <span className="muted">
+                    {label[p.status]}
+                    {p.seconds !== undefined && ` · ${p.seconds}s`}
+                    {p.note && ` · ${p.note}`}
+                  </span>
+                </li>
+              );
+            })}
+            <li className={`cmp-p-${phase === 'done' ? 'done' : phase === 'error' ? 'failed' : 'waiting'}`}>
+              <span className="cmp-p-icon" aria-hidden>
+                {phase === 'done' ? '✓' : phase === 'error' ? '✕' : '·'}
+              </span>
+              <span className="cmp-p-name">Compare across sites</span>
+              <span className="muted">{phase === 'done' ? 'Done' : phase === 'error' ? 'Failed' : 'After every site is audited'}</span>
+            </li>
+          </ul>
+        )}
+        {phase === 'running' && <p className="muted">Working… {Math.round(elapsed / 1000)}s</p>}
+        {phase === 'done' && result && (
+          <p className="cmp-result">
+            <b>{result.events}</b> shared events compared · <b>{result.issues}</b> open issue{result.issues === 1 ? '' : 's'} ·{' '}
+            <b>{result.changes}</b> new since the last comparison
+          </p>
+        )}
+        {error && <p className="error">{error}</p>}
+        <div className="modal-actions">
+          {phase === 'confirm' && (
+            <>
+              <button className="btn btn-outline" onClick={onClose}>
+                Cancel
+              </button>
+              <button className="btn btn-dark" onClick={start}>
+                Audit all sites &amp; compare <Play />
+              </button>
+            </>
+          )}
+          {phase === 'running' && (
+            <button className="btn btn-dark" disabled>
+              <span className="spinner" aria-hidden /> Comparing…
+            </button>
+          )}
+          {(phase === 'done' || phase === 'error') && (
+            <button className="btn btn-dark" onClick={onClose}>
+              Close
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -284,12 +537,15 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
   const [elapsed, setElapsed] = useState(0);
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [showSchedule, setShowSchedule] = useState(false);
+  const [showCompare, setShowCompare] = useState(false);
   const [tab, setTab] = useState<'issues' | 'changes'>('issues');
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [cat, setCat] = useState('all');
   const [hotel, setHotel] = useState('all');
   const [query, setQuery] = useState('');
   const [issuesOnly, setIssuesOnly] = useState(false);
+  /** Across sites: show events shared with one hotel's site */
+  const [hotelSite, setHotelSite] = useState<'all' | 'fivepalm' | 'fiveluxe' | 'fivejvc'>('all');
   const [accepting, setAccepting] = useState<string | null>(null);
   const [, tick] = useState(0);
 
@@ -379,7 +635,11 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
   const events = useMemo(() => Object.values(state.latest?.events ?? {}), [state.latest]);
   const links = useMemo(() => state.latest?.links ?? {}, [state.latest]);
   const issueKeys = useMemo(() => new Set(state.deviations.map((d) => d.eventKey).filter(Boolean)), [state.deviations]);
-  const brokenLinks = Object.values(links).filter((l) => l.status === 'broken' || l.status === 'error');
+  const allBroken = Object.values(links).filter((l) => l.status === 'broken' || l.status === 'error');
+  // Broken links already accepted into the baseline are "known": still broken, but not open issues.
+  const baseLinks = state.baseline?.links ?? {};
+  const knownBroken = allBroken.filter((l) => ['broken', 'error'].includes(baseLinks[l.url]?.status ?? ''));
+  const brokenLinks = allBroken.filter((l) => !knownBroken.includes(l));
   const blockedLinks = Object.values(links).filter((l) => l.status === 'blocked');
   const critical = state.deviations.filter((d) => d.severity === 'critical').length;
   const liveCount = events.filter((e) => e.onHomepage).length;
@@ -406,10 +666,20 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
       .filter((e) => hotel === 'all' || e.hotel === hotel)
       .filter((e) => !issuesOnly || issueKeys.has(e.key) || ['broken', 'error'].includes(links[e.url]?.status ?? ''))
       .filter((e) => !q || `${e.title} ${e.venue} ${e.description}`.toLowerCase().includes(q))
+      .filter((e) => hotelSite === 'all' || !!e.crossSites?.some((x) => x.site === hotelSite))
       .sort((a, b) =>
         isPenthouse ? dateKey(a.date) - dateKey(b.date) || a.title.localeCompare(b.title) : rank(a) - rank(b) || a.title.localeCompare(b.title),
       );
-  }, [events, cat, hotel, query, issuesOnly, issueKeys, links, isPenthouse]);
+  }, [events, cat, hotel, query, issuesOnly, issueKeys, links, isPenthouse, hotelSite]);
+
+  const eventsByKey = useMemo(() => new Map(events.map((e) => [e.key, e])), [events]);
+  const shownIssues = useMemo(
+    () =>
+      hotelSite === 'all'
+        ? state.deviations
+        : state.deviations.filter((d) => !!d.eventKey && !!eventsByKey.get(d.eventKey)?.crossSites?.some((x) => x.site === hotelSite)),
+    [state.deviations, hotelSite, eventsByKey],
+  );
 
   const tickerItems = [
     `${liveCount} live events`,
@@ -434,8 +704,12 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
             </svg>
           </div>
           <div className="mast-title">Events monitor</div>
-          <button className="mast-cta" onClick={runAudit} disabled={isAuditing}>
-            {isAuditing ? (
+          <button className="mast-cta" onClick={state.siteId === 'cross' ? () => setShowCompare(true) : runAudit} disabled={isAuditing}>
+            {state.siteId === 'cross' && !isAuditing ? (
+              <>
+                Compare <Play />
+              </>
+            ) : isAuditing ? (
               <>
                 Auditing{auditing ? ` ${Math.round(elapsed / 1000)}s` : '…'} <span className="spinner" aria-hidden />
               </>
@@ -465,11 +739,27 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
 
       <main className="wrap">
         <section className="hero">
-          <nav className="tabbar site-tabs" aria-label="Sites">
-            {state.sites.map((s) => (
-              <a key={s.id} href={s.path} className={s.id === state.siteId ? 'active' : ''} aria-current={s.id === state.siteId ? 'page' : undefined}>
-                {s.tab}
-              </a>
+          <nav className="site-groups" aria-label="Sites">
+            {(
+              [
+                ['festive', ''],
+                ['hotel', 'Hotels'],
+                ['venue', 'Venues'],
+                ['cross', ''],
+              ] as const
+            ).map(([group, label]) => (
+              <div key={group} className="site-group">
+                <span className="site-group-label">{label || '\u00a0'}</span>
+                <div className="tabbar">
+                  {state.sites
+                    .filter((s) => s.group === group)
+                    .map((s) => (
+                      <a key={s.id} href={s.path} className={s.id === state.siteId ? 'active' : ''} aria-current={s.id === state.siteId ? 'page' : undefined}>
+                        {s.tab}
+                      </a>
+                    ))}
+                </div>
+              </div>
             ))}
           </nav>
           <h1>
@@ -477,9 +767,33 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
             <br />
             {state.heading[1]}
           </h1>
+          {state.siteId === 'cross' && (
+            <div className="hotel-subtabs">
+              <span className="muted">Shared with:</span>
+              <div className="tabbar" role="tablist" aria-label="Hotel">
+                {(
+                  [
+                    ['all', 'All sites'],
+                    ['fivepalm', 'FIVE Palm'],
+                    ['fiveluxe', 'FIVE LUXE'],
+                    ['fivejvc', 'FIVE JVC'],
+                  ] as const
+                ).map(([k, v]) => (
+                  <button key={k} role="tab" aria-selected={hotelSite === k} className={hotelSite === k ? 'active' : ''} onClick={() => setHotelSite(k)}>
+                    {v}
+                    {k !== 'all' && <span className="count-in"> {events.filter((e) => e.crossSites?.some((x) => x.site === k)).length}</span>}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="hero-actions">
-            <button className="btn btn-dark btn-lg" onClick={runAudit} disabled={isAuditing}>
-              {isAuditing ? (
+            <button className="btn btn-dark btn-lg" onClick={state.siteId === 'cross' ? () => setShowCompare(true) : runAudit} disabled={isAuditing}>
+              {state.siteId === 'cross' && !isAuditing ? (
+                <>
+                  Compare across sites <Play />
+                </>
+              ) : isAuditing ? (
                 <>
                   <span className="spinner" aria-hidden /> Auditing{auditing ? `… ${Math.round(elapsed / 1000)}s` : '…'}
                 </>
@@ -509,10 +823,12 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
             </b>
             <span className="dot-sep">·</span>
             Baseline: <b>{state.baseline ? fmtTime(state.baseline.takenAt) : 'not set'}</b>
-            <span className="dot-sep">·</span>
-            <a href={state.site} target="_blank" rel="noreferrer">
-              {state.site.replace(/^https?:\/\//, '')} ↗
-            </a>
+            {state.site && <span className="dot-sep">·</span>}
+            {state.site && (
+              <a href={state.site} target="_blank" rel="noreferrer">
+                {state.site.replace(/^https?:\/\//, '')} ↗
+              </a>
+            )}
           </p>
         </section>
 
@@ -529,10 +845,12 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
 
         <section className="kpis">
           <div className="kpi">
-            <div className="kpi-label">Live events</div>
+            <div className="kpi-label">{state.siteId === 'cross' ? 'Shared events' : 'Live events'}</div>
             <div className="kpi-value">{liveCount}</div>
             <div className="kpi-sub">
-              {isPenthouse
+              {state.siteId === 'cross'
+                ? `on two or more sites · ${events.filter((e) => !(e.problems ?? []).length).length} consistent`
+                : isPenthouse
                 ? `${events.filter((e) => e.onHomepage && e.checkout).length} with a verified checkout`
                 : Object.entries(hotels)
                     .map(([h, n]) => `${hotelLabel(h).replace('FIVE ', '')} ${n}`)
@@ -549,7 +867,15 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
           <div className={`kpi ${brokenLinks.length ? 'kpi-bad' : state.latest ? 'kpi-good' : ''}`}>
             <div className="kpi-label">Broken links</div>
             <div className="kpi-value">{state.latest ? brokenLinks.length : '—'}</div>
-            <div className="kpi-sub">{state.latest ? `${Object.keys(links).length} links checked across ${events.length} events${blockedLinks.length ? ` · ${blockedLinks.length} unverified` : ''}` : '—'}</div>
+            <div className="kpi-sub">
+              {state.siteId === 'cross'
+                ? 'links are checked on each site’s own tab'
+                : state.latest
+                  ? `${Object.keys(links).length} links checked across ${events.length} events${blockedLinks.length ? ` · ${blockedLinks.length} unverified` : ''}${
+                      knownBroken.length ? ` · ${knownBroken.length} more accepted (still broken)` : ''
+                    }`
+                  : '—'}
+            </div>
           </div>
           <div className="kpi">
             <div className="kpi-label">Last audit changes</div>
@@ -565,7 +891,7 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
             <div className="panel-head">
               <div className="tabbar" role="tablist">
                 <button role="tab" aria-selected={tab === 'issues'} className={tab === 'issues' ? 'active' : ''} onClick={() => setTab('issues')}>
-                  Open issues ({state.deviations.length})
+                  Open issues ({shownIssues.length})
                 </button>
                 <button role="tab" aria-selected={tab === 'changes'} className={tab === 'changes' ? 'active' : ''} onClick={() => setTab('changes')}>
                   {selectedRunId ? `Audit ${fmtTime(selectedRun?.finishedAt)}` : 'Last audit changes'} ({selectedRun?.changes.length ?? 0})
@@ -580,7 +906,20 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
             {tab === 'issues' ? (
               <>
                 <p className="panel-note">Everything that differs from the ideal baseline. Accept a change if it’s expected; events taken down after their date drop off automatically.</p>
-                <ChangeList changes={state.deviations} onAccept={acceptOne} accepting={accepting} empty={state.latest ? '✓ The site matches the baseline. Nothing to fix.' : 'Run the first audit to set the baseline.'} />
+                {knownBroken.length > 0 && (
+                  <div className="known-broken">
+                    <b>Accepted, but still broken ({knownBroken.length}):</b>
+                    {knownBroken.map((l) => (
+                      <div key={l.url}>
+                        <a href={l.url} target="_blank" rel="noreferrer">
+                          {l.url.replace(/^https?:\/\//, '')}
+                        </a>{' '}
+                        <span className="muted">returns {l.code || 'no response'}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <ChangeList changes={shownIssues} onAccept={acceptOne} accepting={accepting} empty={state.latest ? '✓ The site matches the baseline. Nothing to fix.' : 'Run the first audit to set the baseline.'} />
               </>
             ) : (
               <>
@@ -676,12 +1015,19 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
             <div className="table-wrap">
               <table className="ev-table">
                 <thead>
-                  {isPenthouse ? (
+                  {state.siteId === 'cross' ? (
+                    <tr>
+                      <th />
+                      <th>Event</th>
+                      <th>Date</th>
+                      <th>On</th>
+                    </tr>
+                  ) : isPenthouse ? (
                     <tr>
                       <th>Page</th>
-                      <th>{state.siteId === 'fivepalm' ? 'Event card' : 'Event page'}</th>
+                      <th>{state.siteId.startsWith('five') ? 'Event card' : 'Event page'}</th>
                       <th>Date</th>
-                      <th>{state.siteId === 'fivepalm' ? 'BOOK NOW opens' : 'Checkout opens (BUY NOW)'}</th>
+                      <th>{state.siteId.startsWith('five') ? 'BOOK NOW opens' : 'Checkout opens (BUY NOW)'}</th>
                       <th>Booking buttons checked</th>
                     </tr>
                   ) : (
@@ -697,7 +1043,9 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
                 </thead>
                 <tbody>
                   {rows.map((e) =>
-                    isPenthouse ? (
+                    state.siteId === 'cross' ? (
+                      <CrossRow key={e.key} e={e} issue={issueKeys.has(e.key)} />
+                    ) : isPenthouse ? (
                       <PenthouseRow key={e.key} e={e} link={links[e.url]} issue={issueKeys.has(e.key)} />
                     ) : (
                       <EventRow key={e.key} e={e} link={links[e.url]} issue={issueKeys.has(e.key)} />
@@ -719,6 +1067,8 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
         </div>
         <span>Events monitor · internal tool</span>
       </footer>
+
+      {showCompare && <CompareDialog state={state} onClose={() => setShowCompare(false)} onDone={refresh} />}
 
       {showSchedule && (
         <ScheduleDialog

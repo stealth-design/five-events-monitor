@@ -17,11 +17,14 @@ export interface SiteConfig {
   autoAcceptNew: boolean;
   /** Dashboard heading (two lines) */
   heading: [string, string];
+  /** Tab group: the hotels' own sites vs the venues' sites */
+  group: 'festive' | 'hotel' | 'venue' | 'cross';
 }
 
 export const SITES: Record<SiteId, SiteConfig> = {
   festive: {
     id: 'festive',
+    group: 'festive',
     name: 'Festive site',
     tab: 'Festive',
     path: '/',
@@ -32,6 +35,7 @@ export const SITES: Record<SiteId, SiteConfig> = {
   },
   penthouse: {
     id: 'penthouse',
+    group: 'venue',
     name: 'The Penthouse',
     tab: 'The Penthouse',
     path: '/penthouse',
@@ -42,6 +46,7 @@ export const SITES: Record<SiteId, SiteConfig> = {
   },
   bohemia: {
     id: 'bohemia',
+    group: 'venue',
     name: 'Bohemia',
     tab: 'Bohemia',
     path: '/bohemia',
@@ -52,6 +57,7 @@ export const SITES: Record<SiteId, SiteConfig> = {
   },
   playapacha: {
     id: 'playapacha',
+    group: 'venue',
     name: 'Playa Pacha',
     tab: 'Playa Pacha',
     path: '/playa-pacha',
@@ -62,6 +68,7 @@ export const SITES: Record<SiteId, SiteConfig> = {
   },
   fivepalm: {
     id: 'fivepalm',
+    group: 'hotel',
     name: 'FIVE Palm Jumeirah',
     tab: 'FIVE Palm',
     path: '/five-palm',
@@ -69,6 +76,39 @@ export const SITES: Record<SiteId, SiteConfig> = {
     prefix: 'fivepalm:',
     autoAcceptNew: true,
     heading: ['FIVE Palm Jumeirah events', 'where every card sends people'],
+  },
+  fiveluxe: {
+    id: 'fiveluxe',
+    group: 'hotel',
+    name: 'FIVE LUXE JBR',
+    tab: 'FIVE LUXE',
+    path: '/five-luxe',
+    url: HUBS.fiveluxe.url,
+    prefix: 'fiveluxe:',
+    autoAcceptNew: true,
+    heading: ['FIVE LUXE JBR events', 'where every card sends people'],
+  },
+  fivejvc: {
+    id: 'fivejvc',
+    group: 'hotel',
+    name: 'FIVE Jumeirah Village',
+    tab: 'FIVE JVC',
+    path: '/five-jvc',
+    url: HUBS.fivejvc.url,
+    prefix: 'fivejvc:',
+    autoAcceptNew: true,
+    heading: ['FIVE Jumeirah Village events', 'where every card sends people'],
+  },
+  cross: {
+    id: 'cross',
+    group: 'cross',
+    name: 'Across sites',
+    tab: 'Across sites',
+    path: '/across-sites',
+    url: '',
+    prefix: 'cross:',
+    autoAcceptNew: true,
+    heading: ['The same event, everywhere', 'name, date, price, copy & SEO across sites'],
   },
 };
 

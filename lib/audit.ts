@@ -1,14 +1,16 @@
 import { LOCK_TTL_SECONDS, RUN_HISTORY } from './config';
 import { hasEnded } from './dates';
-import { diffSnapshots } from './diff';
+import { diffSnapshots, renamedTo } from './diff';
 import { checkLinks, isBad } from './links';
 import { notifierStatus, notify } from './notify';
+import { collectCross } from './cross';
 import { auditFestivePages } from './festive';
-import { HUBS, collectHub } from './hub';
+import { HUBS, collectHub, isHub } from './hub';
 import { VENUES, collectVenue } from './venue';
 import { getSchedule } from './schedule';
 import { collectEvents } from './scrape';
 import { SITES, type SiteConfig } from './sites';
+import { within } from './timeout';
 import { acquireLock, getJSON, isLocked, releaseLock, setJSON, storageMode } from './store';
 import type { DashboardState, EventRecord, LinkResult, RunRecord, SiteId, Snapshot } from './types';
 
@@ -55,8 +57,9 @@ async function pushRun(site: SiteConfig, run: RunRecord) {
 }
 
 async function collect(site: SiteConfig): Promise<{ events: Record<string, EventRecord>; links: Record<string, LinkResult> }> {
-  if (site.id === 'fivepalm') return collectHub(HUBS.fivepalm);
-  if (site.id !== 'festive') return collectVenue(VENUES[site.id]);
+  if (site.id === 'cross') return collectCross();
+  if (isHub(site.id)) return collectHub(HUBS[site.id]);
+  if (site.id !== 'festive') return collectVenue(VENUES[site.id as keyof typeof VENUES]);
   const events = await collectEvents();
   // Cards vs their event pages (and venue pages), plus every link on those pages.
   const links = await auditFestivePages(events);
@@ -82,7 +85,15 @@ export async function runAudit(siteId: SiteId, trigger: RunRecord['trigger']): P
     ]);
     const now = new Date();
     const prior = [...Object.values(baseline?.events ?? {}), ...Object.values(previous?.events ?? {})];
-    const { events, links } = await collect(site);
+    // One site can never stall the others (or a comparison): give up after 3 minutes.
+    const { events, links } = await within(
+      180_000,
+      () => collect(site),
+      () => {
+        throw new Error(`${site.name} audit took longer than 3 minutes and was stopped`);
+      },
+      '', // no "slow" warnings for whole audits — only for single requests
+    );
     // Re-check pages of events that disappeared, to tell "draft/deleted" (404) from "just unlisted".
     const missing = prior.filter((e) => !events[e.key] && !links[e.pageUrl ?? e.url]);
     if (missing.length) Object.assign(links, await checkLinks([...new Set(missing.map((e) => e.pageUrl ?? e.url))]));
@@ -110,6 +121,16 @@ export async function runAudit(siteId: SiteId, trigger: RunRecord['trigger']): P
         ref.events[k] = e;
         for (const u of urlsFor([e])) if (links[u]) ref.links[u] = links[u];
         autoAdded.add(k);
+        baselineChanged = true;
+      }
+    }
+    // Renamed events (same page, new name/key): the old entry leaves the baseline; the new one is already in it
+    // (accepted automatically above) or comes with its own failed checks.
+    for (const [k, e] of Object.entries(ref.events)) {
+      const r = renamedTo(e, k, snapshot);
+      if (r && (ref.events[r.key] || site.autoAcceptNew)) {
+        if (!ref.events[r.key] && !r.problems?.length) ref.events[r.key] = r;
+        delete ref.events[k];
         baselineChanged = true;
       }
     }
@@ -215,7 +236,7 @@ export async function getDashboardState(siteId: SiteId): Promise<DashboardState>
   return {
     siteId,
     siteName: site.name,
-    sites: Object.values(SITES).map((s) => ({ id: s.id, tab: s.tab, path: s.path })),
+    sites: Object.values(SITES).map((s) => ({ id: s.id, tab: s.tab, path: s.path, group: s.group })),
     heading: site.heading,
     baseline,
     latest,
@@ -227,4 +248,32 @@ export async function getDashboardState(siteId: SiteId): Promise<DashboardState>
     notifiers: notifierStatus(),
     site: site.url,
   };
+}
+
+/**
+ * "Compare across sites": audit every site afresh (all at once), then compare them — so the comparison
+ * reflects what's live right now, not each site's last scheduled audit.
+ * A site already being audited (e.g. by the schedule) is waited for, since its result will be just as fresh.
+ */
+export async function compareAcrossSites(): Promise<{
+  sites: { id: SiteId; name: string; ok: boolean; error?: string; durationMs?: number; finishedAt?: string }[];
+  cross: RunRecord;
+}> {
+  const ids = (Object.keys(SITES) as SiteId[]).filter((s) => s !== 'cross');
+  const sites = await Promise.all(
+    ids.map(async (id) => {
+      try {
+        const r = await runAudit(id, 'manual');
+        return { id, name: SITES[id].name, ok: r.ok, error: r.error, durationMs: r.durationMs, finishedAt: r.finishedAt };
+      } catch (err) {
+        if (!(err instanceof AuditBusyError)) return { id, name: SITES[id].name, ok: false, error: err instanceof Error ? err.message : String(err) };
+        // Already running: wait for it to finish (up to ~4 minutes).
+        for (let i = 0; i < 120 && (await isLocked(key(SITES[id], LOCK))); i++) await new Promise((r) => setTimeout(r, 2000));
+        const last = ((await getJSON<RunRecord[]>(key(SITES[id], 'runs'))) ?? [])[0];
+        return { id, name: SITES[id].name, ok: !!last?.ok, error: last?.error, durationMs: last?.durationMs, finishedAt: last?.finishedAt };
+      }
+    }),
+  );
+  const cross = await runAudit('cross', 'manual');
+  return { sites, cross };
 }

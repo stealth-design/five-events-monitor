@@ -1,4 +1,5 @@
 import { BROWSER_HEADERS, LINK_CONCURRENCY, LINK_DELAY_MS, LINK_RETRY_DELAY_MS, MAX_RETRIES } from './config';
+import { within } from './timeout';
 import type { LinkResult, LinkStatus } from './types';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -12,24 +13,20 @@ function classify(code: number): LinkStatus {
 
 async function checkOne(url: string): Promise<LinkResult> {
   const checkedAt = new Date().toISOString();
-  try {
-    const r = await fetch(url, {
-      redirect: 'follow',
-      headers: BROWSER_HEADERS,
-      cache: 'no-store',
-      signal: AbortSignal.timeout(20_000),
-    });
-    await r.body?.cancel().catch(() => {});
-    return {
-      url,
-      status: classify(r.status),
-      code: r.status,
-      finalUrl: r.url && r.url !== url ? r.url : undefined,
-      checkedAt,
-    };
-  } catch {
-    return { url, status: 'error', code: 0, checkedAt };
-  }
+  return within(
+    25_000,
+    async (signal) => {
+      try {
+        const r = await fetch(url, { redirect: 'follow', headers: BROWSER_HEADERS, cache: 'no-store', signal });
+        void r.body?.cancel().catch(() => {}); // don't wait on a slow body — the status is all we need
+        return { url, status: classify(r.status), code: r.status, finalUrl: r.url && r.url !== url ? r.url : undefined, checkedAt };
+      } catch {
+        return { url, status: 'error' as LinkStatus, code: 0, checkedAt };
+      }
+    },
+    () => ({ url, status: 'error' as LinkStatus, code: 0, checkedAt }),
+    url,
+  );
 }
 
 /**

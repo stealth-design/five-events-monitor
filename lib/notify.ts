@@ -35,7 +35,7 @@ function htmlBody(run: RunRecord, changes: Change[], site: string) {
     ? changes
         .map(
           (c) =>
-            `<tr><td style="padding:8px 10px;vertical-align:top">${ICON[c.severity]}</td><td style="padding:8px 10px"><b>${esc(c.title)}</b><br><span style="color:#555">${esc(c.detail)}</span>${c.url ? `<br><a href="${esc(c.url)}">${esc(c.url)}</a>` : ''}</td></tr>`,
+            `<tr><td style="padding:8px 10px;vertical-align:top">${ICON[c.severity]}</td><td style="padding:8px 10px"><b>${esc(c.title)}</b><br><span style="color:#555">${esc(c.detail).replace(/\n/g, '<br>')}</span>${c.url ? `<br><a href="${esc(c.url)}">${esc(c.url)}</a>` : ''}</td></tr>`,
         )
         .join('')
     : `<tr><td>⚠️ ${esc(run.error ?? 'Unknown error')}</td></tr>`;

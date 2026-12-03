@@ -32,12 +32,12 @@ export async function GET(req: NextRequest) {
 
   // Every site is audited on the same schedule, all at once (each is a different website, and
   // together they'd take too long one after another for Vercel's 5-minute limit).
+  // "Across sites" compares the others, so it runs once they've finished.
   after(async () => {
-    await Promise.all(
-      SITE_IDS.map((site) =>
-        runAudit(site, 'scheduled').catch((err) => console.error(`Scheduled ${site} audit did not run:`, err instanceof Error ? err.message : err)),
-      ),
-    );
+    const run = (site: (typeof SITE_IDS)[number]) =>
+      runAudit(site, 'scheduled').catch((err) => console.error(`Scheduled ${site} audit did not run:`, err instanceof Error ? err.message : err));
+    await Promise.all(SITE_IDS.filter((s) => s !== 'cross').map(run));
+    await run('cross');
   });
   return NextResponse.json({ started: true });
 }

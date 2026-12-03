@@ -1,5 +1,6 @@
 import { SITE } from './config';
 import { descriptionProblems, findDateMentions, shownDateProblem, weekdayProblems } from './dates';
+import { pageMeta, startTime } from './details';
 import { destinationName } from './hub';
 import { checkLinks, isBad } from './links';
 import { clean } from './scrape';
@@ -126,6 +127,16 @@ export async function auditFestivePages(events: Record<string, EventRecord>): Pr
         }
       }
       e.otherLinks = p.links.filter((u) => u !== pageUrl && u !== e.url && u !== e.titleUrl);
+      e.details = {
+        name: cardName,
+        iso: pageIso,
+        time: startTime(p.dateText),
+        prices: [...(Number.isNaN(cardPrice) ? [] : [cardPrice]), ...p.prices],
+        description: p.description || e.description,
+        ...pageMeta(page.body),
+        pageUrl: page.finalUrl,
+        bookUrl: fetched.get(e.url)?.finalUrl ?? e.url,
+      };
     }
 
     // 2. Cards that open a venue site: same event, same date
@@ -142,6 +153,19 @@ export async function auditFestivePages(events: Record<string, EventRecord>): Pr
         problems.push({ id: `dest-date:${u}`, severity: 'critical', title: 'Card opens a different date', message: `Card says “${e.date}”, but ${new URL(f.finalUrl).hostname} is for ${destIso}.`, url: f.finalUrl });
       }
       break;
+    }
+    // Cards that open another site: the card itself is what festive says about the event.
+    if (!e.details) {
+      const dest = fetched.get(e.titleUrl) ?? fetched.get(e.url);
+      const destIso = isoFromSlug((dest?.finalUrl ?? e.titleUrl).replace(/[?#].*$/, '').replace(/\/+$/, '').split('/').pop() ?? '');
+      e.details = {
+        name: cardName,
+        iso: destIso,
+        prices: Number.isNaN(cardPrice) ? [] : [cardPrice],
+        description: e.description,
+        pageUrl: dest?.finalUrl ?? e.titleUrl,
+        bookUrl: fetched.get(e.url)?.finalUrl ?? e.url,
+      };
     }
     e.problems = problems.filter((x, i) => problems.findIndex((y) => y.id === x.id) === i);
   }

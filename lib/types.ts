@@ -18,6 +18,27 @@ export interface Problem {
   url?: string;
 }
 
+/** What one site says about an event — compared across sites by the "Across sites" check. */
+export interface SiteDetails {
+  name: string;
+  /** "2026-12-31" */
+  iso?: string;
+  /** Start time "20:00" */
+  time?: string;
+  /** "From" prices shown (AED) */
+  prices?: number[];
+  description?: string;
+  seoTitle?: string;
+  metaDescription?: string;
+  ogTitle?: string;
+  ogDescription?: string;
+  ogImage?: string;
+  /** The page visitors reach (after redirects) */
+  pageUrl?: string;
+  /** Where BOOK NOW lands (after redirects) */
+  bookUrl?: string;
+}
+
 export interface EventRecord {
   /** WordPress slug of the experience page — stable id across audits */
   key: string;
@@ -45,6 +66,10 @@ export interface EventRecord {
   bookings?: string[];
   /** Every other link on the event page (menus, descriptions, footers) — checked for breakage */
   otherLinks?: string[];
+  /** This site's facts and copy, for the cross-site comparison */
+  details?: SiteDetails;
+  /** Across sites: what each site says about this event */
+  crossSites?: (SiteDetails & { site: SiteId; siteName: string })[];
   /** Failed checks — open issues until fixed or accepted */
   problems?: Problem[];
   /** Exists only to report a problem (e.g. "on sale with no page"); never part of the baseline */
@@ -117,13 +142,13 @@ export interface Schedule {
   updatedAt?: string;
 }
 
-export type SiteId = 'festive' | 'penthouse' | 'bohemia' | 'playapacha' | 'fivepalm';
+export type SiteId = 'festive' | 'penthouse' | 'bohemia' | 'playapacha' | 'fivepalm' | 'fiveluxe' | 'fivejvc' | 'cross';
 
 export interface DashboardState {
   siteId: SiteId;
   siteName: string;
   /** All sites, for the tabs */
-  sites: { id: SiteId; tab: string; path: string }[];
+  sites: { id: SiteId; tab: string; path: string; group: 'festive' | 'hotel' | 'venue' | 'cross' }[];
   heading: [string, string];
   baseline: Snapshot | null;
   latest: Snapshot | null;

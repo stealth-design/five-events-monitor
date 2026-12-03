@@ -276,3 +276,45 @@ fieldset.field:disabled { opacity: 0.45; }
   .search { width: 100%; }
   .picker-tools { width: 100%; }
 }
+
+/* ---------- across sites ---------- */
+.cross-detail > td { background: var(--soft); padding: 14px 10px 18px; }
+.cmp-table { width: 100%; border-collapse: collapse; background: var(--white); font-size: 13px; }
+.cmp-table th, .cmp-table td { border: 1px solid var(--line); padding: 8px 10px; vertical-align: top; text-align: left; }
+.cmp-table thead th { font-family: var(--head); text-transform: uppercase; font-size: 10.5px; letter-spacing: 0.03em; background: var(--ink); color: var(--white); }
+.cmp-table tbody th { width: 150px; font-weight: 700; white-space: nowrap; }
+.cmp-table tbody th .tag { margin-left: 6px; }
+.cmp-diff td { background: var(--warn-soft); }
+.cmp-table a { word-break: break-all; }
+.cmp-img { width: 140px; height: auto; display: block; border: 1px solid var(--line); }
+
+.cmp-cols { display: grid; gap: 18px; margin-top: 6px; }
+.cmp-col { min-width: 0; }
+.cmp-col + .cmp-col { border-left: 1px solid var(--line); padding-left: 18px; }
+.cmp-site { color: var(--ink); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; margin-bottom: 4px; }
+@media (max-width: 640px) {
+  .cmp-cols { grid-template-columns: minmax(0, 1fr) !important; }
+  .cmp-col + .cmp-col { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 10px; }
+}
+
+/* ---------- grouped site tabs ---------- */
+.site-groups { display: flex; flex-wrap: wrap; gap: 10px 18px; margin-bottom: 28px; align-items: flex-end; }
+.site-group { display: flex; flex-direction: column; gap: 4px; }
+.site-group-label { font-family: var(--head); text-transform: uppercase; font-size: 10px; letter-spacing: 0.04em; color: var(--muted); }
+.hotel-subtabs { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 22px; }
+.count-in { opacity: 0.6; }
+
+.known-broken { border: 1px dashed var(--line); background: var(--soft); padding: 10px 12px; margin: 0 0 12px; font-size: 13px; }
+.known-broken a { word-break: break-all; }
+
+/* ---------- compare dialog ---------- */
+.modal-wide { max-width: 560px; }
+.cmp-progress { list-style: none; margin: 6px 0 14px; padding: 0; border: 1px solid var(--line); }
+.cmp-progress li { display: grid; grid-template-columns: 24px 160px 1fr; gap: 10px; align-items: center; padding: 9px 12px; border-top: 1px solid var(--line); font-size: 14px; }
+.cmp-progress li:first-child { border-top: 0; }
+.cmp-progress li:last-child { background: var(--soft); }
+.cmp-p-name { font-weight: 700; }
+.cmp-p-icon { text-align: center; font-weight: 700; }
+.cmp-p-done .cmp-p-icon { color: var(--good); }
+.cmp-p-failed .cmp-p-icon { color: var(--bad); }
+.cmp-result { background: var(--good-soft); padding: 10px 12px; margin: 0 0 4px; }

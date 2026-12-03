@@ -27,6 +27,17 @@ const show = (v: string) => (v ? `“${v.length > 140 ? v.slice(0, 140) + '…' 
  * changed) — useful as a one-off alert between audits, but not an open issue:
  * e.g. drafting then re-publishing an event bumps the timestamp forever.
  */
+/** Same destination page = same event (a renamed card keeps its link). */
+export const sameTarget = (u?: string) =>
+  (u ?? '').replace(/[?#].*$/, '').replace(/^https?:\/\/(www\.)?/i, '').replace(/\/{2,}/g, '/').replace(/\/+$/, '').toLowerCase();
+
+/** An event missing from `to` that reappears under another key with the same page → renamed. */
+export function renamedTo(prev: EventRecord, key: string, to: Snapshot): EventRecord | undefined {
+  const target = sameTarget(prev.url);
+  if (!target || to.events[key]) return undefined;
+  return Object.values(to.events).find((e) => e.key !== key && !e.transient && sameTarget(e.url) === target);
+}
+
 export function diffSnapshots(
   from: Snapshot,
   to: Snapshot,
@@ -38,6 +49,8 @@ export function diffSnapshots(
   for (const [key, e] of Object.entries(to.events)) {
     const prev = from.events[key];
     if (!prev && e.transient) continue; // reported through its failed check instead
+    // A renamed event (an old key with the same page disappeared) is reported as a rename below, not as new.
+    if (!prev && Object.entries(from.events).some(([k, x]) => !to.events[k] && renamedTo(x, k, to)?.key === key)) continue;
     if (!prev) {
       changes.push({
         type: 'event_added',
@@ -109,6 +122,20 @@ export function diffSnapshots(
 
   for (const [key, prev] of Object.entries(from.events)) {
     if (to.events[key] || prev.transient) continue;
+    const renamed = renamedTo(prev, key, to);
+    if (renamed) {
+      if (!from.events[renamed.key] && renamed.title !== prev.title) {
+        changes.push({
+          type: 'field_changed',
+          severity: 'info',
+          eventKey: renamed.key,
+          title: `Renamed: ${eventName(renamed)}`,
+          detail: `“${eventName(prev)}” → “${eventName(renamed)}” (same page).`,
+          url: renamed.url,
+        });
+      }
+      continue;
+    }
     const page = prev.pageUrl ?? prev.url;
     for (const u of [prev.url, prev.titleUrl, page]) removedUrls.add(u);
     const status = to.links[page];
