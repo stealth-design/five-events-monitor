@@ -19,7 +19,7 @@ Dashboard that audits https://festive.fivehotelsandresorts.com and notifies you 
 
 Links answering 403/429 (the site's firewall) show as "couldn't verify" and never trigger alerts.
 
-## The Penthouse (`/penthouse`), Bohemia (`/bohemia`) and Playa Pacha (`/playa-pacha`)
+## The Penthouse (`/penthouse`), Bohemia (`/bohemia`), Playa Pacha (`/playa-pacha`) and Pacha ICONS (`/pacha-icons`)
 Checks every event on thepenthouse.co/dubai/events, bohemiadubai.com/events and playapachadubai.com/events and follows each **visible** booking button on the event's own page (buttons in blocks Webflow hides are ignored):
 
 | Button | Checked |
@@ -29,7 +29,7 @@ Checks every event on thepenthouse.co/dubai/events, bohemiadubai.com/events and 
 | **SevenRooms buttons** (`sevn.ly`) | Opened — the experience name must match the event (warning if not) |
 | **Fourvenues links** (e.g. COMPLIMENTARY ACCESS guest list) | The address names the event — its Fourvenues code and date must match the page's checkout |
 
-Buttons that appear on most pages (a generic beach-day booking, a promo for another night) are link-checked but not name-matched. Playa Pacha's Pacha ICONS pages use the ICONS feed and `vip.pachaicons.com` — each page is checked against the feed it loads.
+Buttons that appear on most pages (a generic beach-day booking, a promo for another night) are link-checked but not name-matched. Playa Pacha's Pacha ICONS pages use the ICONS feed and `vip.pachaicons.com` — each page is checked against the feed it loads. Pacha ICONS' own site (pachaicons.com) is the master source for those nights and is the reference in Across sites.
 
 Pages with no ticketing event are fine when they book another way (Bohemia's weekly LOST / brunch days use SevenRooms only).
 
@@ -60,7 +60,7 @@ Checks every card on palmjumeirah.fivehotelsandresorts.com/experience-five/ — 
 Failed checks and broken links found on a site's first audit are open issues too — they're never absorbed into the baseline. Scheduled runs audit all sites in parallel (~1.5 min).
 
 ## Across sites (`/across-sites`)
-The same event promoted on several sites (festive, FIVE Palm, The Penthouse, Bohemia, Playa Pacha / Pacha ICONS) must say the same thing everywhere. Runs after the five site audits, from their data (no extra requests).
+The same event promoted on several sites (festive, FIVE Palm, FIVE LUXE, FIVE JVC, The Penthouse, Bohemia, Playa Pacha, Pacha ICONS) must say the same thing everywhere. Runs after the other site audits, from their data (no extra requests).
 
 - **Matching:** one site links to another's event page (after redirects), or — for the hotel's own events on festive + FIVE Palm — same date and a strong name + venue match (one-to-one).
 - **Compared:** name, date, start time, "from" price (flagged for review — accept if intended), description, SEO title, meta description, share title / description (copy must be identical; a card teaser that is an exact excerpt of the full copy counts as identical), plus missing / placeholder share images, copy reused from another event, and events promoted on festive / FIVE Palm that the venue no longer lists.
@@ -73,6 +73,7 @@ The same event promoted on several sites (festive, FIVE Palm, The Penthouse, Boh
 | The Penthouse | `/dubai/events` + event pages · `penthouseweb.fivepachaworkers.com` (ticket feed the pages load) · `vip.thepenthouse.co/?external_id=…` |
 | Bohemia | `/events` + event pages · `bohemiaweb.fivepachaworkers.com` · `vip.bohemiadubai.com?external_id=…` |
 | Playa Pacha | `/events` + event pages · `playapachaweb.fivepachaworkers.com` (and `iconsdubaiweb…` for ICONS pages) · `vip.playapachadubai.com` / `vip.pachaicons.com` |
+| Pacha ICONS | `pachaicons.com/events` + `/dubai/events/…` pages · `iconsdubaiweb.fivepachaworkers.com` · `vip.pachaicons.com` |
 | FIVE Palm | `/experience-five/` page · each card's destination page (venue sites, SevenRooms, hotel pages) |
 | SevenRooms | `sevn.ly/…` → `sevenrooms.com/experiences/…` |
 

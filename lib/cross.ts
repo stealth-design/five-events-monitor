@@ -19,12 +19,13 @@ const SOURCES: { id: SiteId; name: string; prefix: string }[] = [
   { id: 'fivejvc', name: 'FIVE JVC', prefix: 'fivejvc:' },
   { id: 'penthouse', name: 'The Penthouse', prefix: 'penthouse:' },
   { id: 'bohemia', name: 'Bohemia', prefix: 'bohemia:' },
-  { id: 'playapacha', name: 'Playa Pacha / Pacha ICONS', prefix: 'playapacha:' },
+  { id: 'playapacha', name: 'Playa Pacha', prefix: 'playapacha:' },
+  { id: 'pachaicons', name: 'Pacha ICONS', prefix: 'pachaicons:' },
 ];
 const VENUE_HOSTS = ['thepenthouse.co', 'bohemiadubai.com', 'playapachadubai.com', 'pachaicons.com'];
 
 /** Each site's own suffix on page titles — not a difference. */
-const TITLE_SUFFIXES = [/\s*[-|–]\s*festive events at five\s*$/i, /\s*\|\s*bohemia beach club\s*$/i, /\s*\|\s*penthouse dubai\s*$/i, /\s*\|\s*playa pacha\s*$/i, /\s*\|\s*five hotels (&|and) resorts\s*$/i];
+const TITLE_SUFFIXES = [/\s*[-|–]\s*festive events at five\s*$/i, /\s*\|\s*bohemia beach club\s*$/i, /\s*\|\s*penthouse dubai\s*$/i, /\s*\|\s*playa pacha\s*$/i, /\s*\|\s*pacha icons\s*$/i, /\s*\|\s*five hotels (&|and) resorts\s*$/i];
 const stripSuffix = (t = '') => TITLE_SUFFIXES.reduce((s, r) => s.replace(r, ''), t).trim();
 
 const GENERIC_URL = /(whatsapp|sevn\.ly\/?$|sevenrooms\.com\/reservations|\/experience-five\/?$|\/(dubai\/)?events\/?$|^[^/]+\/?$|#tickets)/i;
@@ -158,8 +159,8 @@ export async function collectCross(): Promise<{ events: Record<string, EventReco
   const shared = [...groups.values()].filter((g) => new Set(g.map((e) => e.site)).size > 1);
 
   for (const g of shared) {
-    // Prefer the venue's own page as the reference, then festive, then FIVE Palm.
-    const order: SiteId[] = ['penthouse', 'bohemia', 'playapacha', 'festive', 'fivepalm', 'fiveluxe', 'fivejvc'];
+    // Prefer the venue's own page as the reference (Pacha ICONS is the master for ICONS nights), then festive, then the hotels.
+    const order: SiteId[] = ['pachaicons', 'penthouse', 'bohemia', 'playapacha', 'festive', 'fivepalm', 'fiveluxe', 'fivejvc'];
     g.sort((a, b) => order.indexOf(a.site) - order.indexOf(b.site));
     const ref = g[0];
     const problems: Problem[] = [];
@@ -258,9 +259,9 @@ export async function collectCross(): Promise<{ events: Record<string, EventReco
   }
 
   // 3. Promoted on festive / FIVE Palm, but the venue no longer lists that page
-  const venueListed = new Set(entries.filter((e) => ['penthouse', 'bohemia', 'playapacha'].includes(e.site)).flatMap((e) => e.urls));
+  const venueListed = new Set(entries.filter((e) => ['penthouse', 'bohemia', 'playapacha', 'pachaicons'].includes(e.site)).flatMap((e) => e.urls));
   for (const g of groups.values()) {
-    if (g.some((e) => ['penthouse', 'bohemia', 'playapacha'].includes(e.site))) continue;
+    if (g.some((e) => ['penthouse', 'bohemia', 'playapacha', 'pachaicons'].includes(e.site))) continue;
     for (const e of g) {
       const venueUrl = e.urls.find((u) => VENUE_HOSTS.some((h) => u.startsWith(h)) && /\/events\//.test(u));
       if (!venueUrl || venueListed.has(venueUrl)) continue;

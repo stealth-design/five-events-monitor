@@ -18,6 +18,8 @@ import type { EventRecord, LinkResult, LinkStatus, Problem } from './types';
 export interface VenueConfig {
   site: string;
   listingPath: string;
+  /** Where event pages live, if not under the listing (Pacha ICONS: /events lists /dubai/events/…) */
+  eventPath?: string;
   feed: string;
   vipHost: string;
   /** Words too generic to tell events apart at this venue (e.g. its own name) */
@@ -59,6 +61,16 @@ export const VENUES = {
     vipHost: 'vip.playapachadubai.com',
     // Pacha ICONS nights are listed here too; their pages use the ICONS feed and vip.pachaicons.com.
     stopWords: ['playa', 'pacha', 'icons', 'pool'],
+    intendedBookings: [],
+  },
+  pachaicons: {
+    site: 'https://www.pachaicons.com',
+    listingPath: '/events',
+    eventPath: '/dubai/events',
+    feed: 'https://iconsdubaiweb.fivepachaworkers.com/',
+    vipHost: 'vip.pachaicons.com',
+    // The master source for Pacha ICONS nights (also listed on Playa Pacha and FIVE LUXE).
+    stopWords: ['playa', 'pacha', 'icons', 'luxe', 'jbr'],
     intendedBookings: [],
   },
 } satisfies Record<string, VenueConfig>;
@@ -145,7 +157,11 @@ function isoFromFeed(d?: string): string | undefined {
 }
 export function isoFromSlug(slug: string): string | undefined {
   const m = /(\d{2})(\d{2})(\d{4})$/.exec(slug);
-  return m ? `${m[3]}-${m[2]}-${m[1]}` : undefined;
+  if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+  // Pacha ICONS puts the date first: "311226-pawsa-pacha-icons", "05022027-marco-carola-music-on"
+  const p = /^(\d{2})(\d{2})(\d{4}|\d{2})-/.exec(slug);
+  if (!p || Number(p[2]) < 1 || Number(p[2]) > 12) return undefined;
+  return `${p[3].length === 2 ? `20${p[3]}` : p[3]}-${p[2]}-${p[1]}`;
 }
 /** "2026-12-02" → "WED 02 DEC 2026" (the format dates.ts understands) */
 export function display(iso?: string): string {
@@ -269,10 +285,11 @@ export async function pool<T, R>(items: T[], fn: (t: T) => Promise<R>): Promise<
 
 export async function collectVenue(v: VenueConfig): Promise<{ events: Record<string, EventRecord>; links: Record<string, LinkResult> }> {
   const LISTING = v.site + v.listingPath;
+  const EVENTS = v.site + (v.eventPath ?? v.listingPath);
   const stop = v.stopWords;
   const [listing, feedRes] = await Promise.all([fetchPage(LISTING), fetchPage(v.feed, 'application/json')]);
   if (listing.status !== 200) throw new Error(`${LISTING} returned HTTP ${listing.status}`);
-  const pathRe = new RegExp(`href="(?:${v.site.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})?${v.listingPath}/([^"#?]+)"`, 'g');
+  const pathRe = new RegExp(`href="(?:${v.site.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})?${v.eventPath ?? v.listingPath}/([^"#?]+)"`, 'g');
   const slugs = [...new Set([...listing.body.matchAll(pathRe)].map((m) => m[1]))];
   if (!slugs.length) throw new Error(`No events found on ${LISTING} — layout changed or request blocked`);
   let feedList: FeedEvent[] = [];
@@ -302,7 +319,7 @@ export async function collectVenue(v: VenueConfig): Promise<{ events: Record<str
   const external = new Map<string, Fetched>(); // VIP / SevenRooms pages, fetched once each
 
   // 1. Event pages
-  const pages = await pool(slugs, async (slug) => ({ slug, url: `${LISTING}/${slug}`, res: await fetchPage(`${LISTING}/${slug}`) }));
+  const pages = await pool(slugs, async (slug) => ({ slug, url: `${EVENTS}/${slug}`, res: await fetchPage(`${EVENTS}/${slug}`) }));
 
   // 2. Every booking destination (deduped)
   const destinations = new Set<string>();

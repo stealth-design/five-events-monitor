@@ -66,6 +66,17 @@ export const SITES: Record<SiteId, SiteConfig> = {
     autoAcceptNew: true,
     heading: ['Playa Pacha events', 'booking & checkout checks'],
   },
+  pachaicons: {
+    id: 'pachaicons',
+    group: 'venue',
+    name: 'Pacha ICONS',
+    tab: 'Pacha ICONS',
+    path: '/pacha-icons',
+    url: VENUES.pachaicons.site + VENUES.pachaicons.listingPath,
+    prefix: 'pachaicons:',
+    autoAcceptNew: true,
+    heading: ['Pacha ICONS events', 'booking & checkout checks'],
+  },
   fivepalm: {
     id: 'fivepalm',
     group: 'hotel',

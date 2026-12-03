@@ -142,7 +142,7 @@ export interface Schedule {
   updatedAt?: string;
 }
 
-export type SiteId = 'festive' | 'penthouse' | 'bohemia' | 'playapacha' | 'fivepalm' | 'fiveluxe' | 'fivejvc' | 'cross';
+export type SiteId = 'festive' | 'penthouse' | 'bohemia' | 'playapacha' | 'pachaicons' | 'fivepalm' | 'fiveluxe' | 'fivejvc' | 'cross';
 
 export interface DashboardState {
   siteId: SiteId;

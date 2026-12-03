@@ -92,6 +92,8 @@ export function diffSnapshots(
     if (e.onHomepage) {
       for (const f of FIELDS) {
         if (e.rolling && (f.key === 'date' || f.key === 'checkout' || f.key === 'price')) continue;
+        // Across-sites rows: link and copy are just the reference site's page — differences are their own checks.
+        if (e.crossSites && (f.key === 'url' || f.key === 'titleUrl' || f.key === 'description')) continue;
         const fmt = f.fmt ?? ((v: unknown) => String(v ?? ''));
         const a = fmt(prev[f.key]);
         const b = fmt(e[f.key]);
