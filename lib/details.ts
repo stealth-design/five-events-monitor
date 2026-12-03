@@ -17,6 +17,13 @@ export function pageMeta(html: string) {
 
 /** First start time in a text: "8 PM", "8:30PM", "from 7pm", "20:00" → "20:00". */
 export function startTime(text: string): string | undefined {
+  // "1-6pm": starts at 1pm
+  const range = /\b(\d{1,2})(?:[:.](\d{2}))?\s*[-–]\s*\d{1,2}(?:[:.]\d{2})?\s*(am|pm)\b/i.exec(text);
+  if (range && Number(range[1]) <= 12) {
+    let h = Number(range[1]) % 12;
+    if (/pm/i.test(range[3])) h += 12;
+    return `${String(h).padStart(2, '0')}:${range[2] ?? '00'}`;
+  }
   const ampm = /\b(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)\b/i.exec(text);
   if (ampm) {
     let h = Number(ampm[1]) % 12;

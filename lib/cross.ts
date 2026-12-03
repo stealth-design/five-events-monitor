@@ -1,5 +1,6 @@
 import { SITE } from './config';
 import { isHub } from './hub';
+import { SITES } from './sites';
 import { display } from './venue';
 import { getJSON } from './store';
 import type { EventRecord, LinkResult, Problem, SiteDetails, SiteId, Snapshot } from './types';
@@ -12,23 +13,17 @@ import type { EventRecord, LinkResult, Problem, SiteDetails, SiteId, Snapshot } 
  * Events are matched (1) when one site links to another site's event page (after redirects), and
  * (2) for the hotel's own events, by name + venue + date (one-to-one, best match first).
  */
-const SOURCES: { id: SiteId; name: string; prefix: string }[] = [
-  { id: 'festive', name: 'Festive', prefix: '' },
-  { id: 'fivepalm', name: 'FIVE Palm', prefix: 'fivepalm:' },
-  { id: 'fiveluxe', name: 'FIVE LUXE', prefix: 'fiveluxe:' },
-  { id: 'fivejvc', name: 'FIVE JVC', prefix: 'fivejvc:' },
-  { id: 'penthouse', name: 'The Penthouse', prefix: 'penthouse:' },
-  { id: 'bohemia', name: 'Bohemia', prefix: 'bohemia:' },
-  { id: 'playapacha', name: 'Playa Pacha', prefix: 'playapacha:' },
-  { id: 'pachaicons', name: 'Pacha ICONS', prefix: 'pachaicons:' },
-];
-const VENUE_HOSTS = ['thepenthouse.co', 'bohemiadubai.com', 'playapachadubai.com', 'pachaicons.com'];
+const SOURCES: { id: SiteId; name: string; prefix: string }[] = Object.values(SITES)
+  .filter((s) => s.group !== 'cross')
+  .map((s) => ({ id: s.id, name: s.tab, prefix: s.prefix }));
+const VENUE_IDS: SiteId[] = Object.values(SITES).filter((s) => s.group === 'venue').map((s) => s.id);
+const VENUE_HOSTS = [...new Set([...Object.values(SITES).filter((s) => s.group === 'venue').map((s) => new URL(s.url).hostname.replace(/^www\./, '')), 'pachaicons.com'])];
 
 /** Each site's own suffix on page titles — not a difference. */
 const TITLE_SUFFIXES = [/\s*[-|–]\s*festive events at five\s*$/i, /\s*\|\s*bohemia beach club\s*$/i, /\s*\|\s*penthouse dubai\s*$/i, /\s*\|\s*playa pacha\s*$/i, /\s*\|\s*pacha icons\s*$/i, /\s*\|\s*five hotels (&|and) resorts\s*$/i];
 const stripSuffix = (t = '') => TITLE_SUFFIXES.reduce((s, r) => s.replace(r, ''), t).trim();
 
-const GENERIC_URL = /(whatsapp|sevn\.ly\/?$|sevenrooms\.com\/reservations|\/experience-five\/?$|\/(dubai\/)?events\/?$|^[^/]+\/?$|#tickets)/i;
+const GENERIC_URL = /(whatsapp|sevn\.ly\/?$|sevenrooms\.com\/(reservations|events|explore)\b|\/experience-five\/?$|\/(dubai\/)?events\/?$|^[^/]+\/?$|#tickets)/i;
 
 function normUrl(u?: string): string {
   if (!u) return '';
@@ -45,12 +40,22 @@ function norm(text = ''): string {
     .normalize('NFD')
     .replace(/[̀-ͯ​-‏⁠﻿]/g, '')
     .replace(/&amp;/g, '&')
+    .replace(/&nbsp;?/g, ' ')
     .replace(/[’'`"“”]/g, '')
     .replace(/[^a-z0-9&]+/g, ' ')
     .trim();
 }
 const NAME_STOP = new Set('the at a an of and in on by for with | – - festive events five'.split(' '));
 const words = (s = '') => new Set(norm(s).split(' ').filter((w) => w && !NAME_STOP.has(w)));
+/** Each site's own brand words: "PARADISO | A SURREAL NYE" and "A SURREAL NYE | PARADISO" say the same thing. */
+const BRAND = new Set(
+  'paradiso tete goose island tap house jvc jbr soul st street dubai bling nightclub maiden shanghai mansion ronin pacha icons playa penthouse bohemia beach club five luxe palm jumeirah village hotels resorts festive events'.split(' '),
+);
+/** Same words once brand names, filler words and order are set aside. */
+function sameWords(a: string, b: string): boolean {
+  const bare = (x: string) => [...words(x)].filter((w) => !BRAND.has(w) && w !== '&').sort().join(' ');
+  return bare(a) === bare(b);
+}
 /** Strict similarity: shared words / the longer name's words. */
 function sameName(a: string, b: string): number {
   const A = words(a);
@@ -121,6 +126,15 @@ export async function collectCross(): Promise<{ events: Record<string, EventReco
   }
   if (!entries.length) throw new Error('No site audits to compare yet — run the other audits first.');
 
+  // A link shared by several events of the same site is that site's general booking / page, not an event's.
+  const owners = new Map<string, Set<string>>();
+  for (const e of entries) for (const u of e.urls) owners.set(u, (owners.get(u) ?? new Set()).add(`${e.site}|${e.key}`));
+  const perSite = (u: string) => {
+    const sites = [...(owners.get(u) ?? [])].map((x) => x.split('|')[0]);
+    return sites.length !== new Set(sites).size;
+  };
+  for (const e of entries) e.urls = e.urls.filter((u) => !perSite(u));
+
   // 1. Same event page (or same booking page) → same event
   const parent = entries.map((_, i) => i);
   const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
@@ -160,7 +174,7 @@ export async function collectCross(): Promise<{ events: Record<string, EventReco
 
   for (const g of shared) {
     // Prefer the venue's own page as the reference (Pacha ICONS is the master for ICONS nights), then festive, then the hotels.
-    const order: SiteId[] = ['pachaicons', 'penthouse', 'bohemia', 'playapacha', 'festive', 'fivepalm', 'fiveluxe', 'fivejvc'];
+    const order: SiteId[] = ['pachaicons', ...VENUE_IDS.filter((v) => v !== 'pachaicons'), 'festive', 'fivepalm', 'fiveluxe', 'fivejvc'];
     g.sort((a, b) => order.indexOf(a.site) - order.indexOf(b.site));
     const ref = g[0];
     const problems: Problem[] = [];
@@ -174,7 +188,7 @@ export async function collectCross(): Promise<{ events: Record<string, EventReco
       return vals.some((v) => !same(v, vals[0]));
     };
 
-    if (differs((e) => e.name, (a, b) => sameName(a, b) >= 0.8 || norm(a).includes(norm(b)) || norm(b).includes(norm(a)))) {
+    if (differs((e) => e.name, (a, b) => sameName(a, b) >= 0.8 || sameWords(a, b) || norm(a).includes(norm(b)) || norm(b).includes(norm(a)))) {
       problems.push({ id: 'name', severity: 'warning', title: 'Event name differs between sites', message: list((e) => e.name) });
     }
     if (differs((e) => e.iso, (a, b) => a === b)) {
@@ -213,10 +227,10 @@ export async function collectCross(): Promise<{ events: Record<string, EventReco
     if (differs((e) => e.metaDescription, sameCopy)) {
       problems.push({ id: 'meta-description', severity: 'warning', title: 'SEO meta description differs between sites', message: copyDiff((e) => e.metaDescription) });
     }
-    if (differs((e) => stripSuffix(e.seoTitle) || undefined, (a, b) => norm(a) === norm(b))) {
+    if (differs((e) => stripSuffix(e.seoTitle) || undefined, (a, b) => norm(a) === norm(b) || sameWords(a, b))) {
       problems.push({ id: 'seo-title', severity: 'warning', title: 'SEO title differs between sites', message: list((e) => stripSuffix(e.seoTitle) || undefined) });
     }
-    if (differs((e) => stripSuffix(e.ogTitle) || undefined, (a, b) => norm(a) === norm(b))) {
+    if (differs((e) => stripSuffix(e.ogTitle) || undefined, (a, b) => norm(a) === norm(b) || sameWords(a, b))) {
       problems.push({ id: 'og-title', severity: 'warning', title: 'Social-share title differs between sites', message: list((e) => stripSuffix(e.ogTitle) || undefined) });
     }
     if (differs((e) => e.ogDescription, sameCopy)) {
@@ -259,11 +273,11 @@ export async function collectCross(): Promise<{ events: Record<string, EventReco
   }
 
   // 3. Promoted on festive / FIVE Palm, but the venue no longer lists that page
-  const venueListed = new Set(entries.filter((e) => ['penthouse', 'bohemia', 'playapacha', 'pachaicons'].includes(e.site)).flatMap((e) => e.urls));
+  const venueListed = new Set(entries.filter((e) => VENUE_IDS.includes(e.site)).flatMap((e) => e.urls));
   for (const g of groups.values()) {
-    if (g.some((e) => ['penthouse', 'bohemia', 'playapacha', 'pachaicons'].includes(e.site))) continue;
+    if (g.some((e) => VENUE_IDS.includes(e.site))) continue;
     for (const e of g) {
-      const venueUrl = e.urls.find((u) => VENUE_HOSTS.some((h) => u.startsWith(h)) && /\/events\//.test(u));
+      const venueUrl = e.urls.find((u) => VENUE_HOSTS.some((h) => u.startsWith(h)) && /\/events[^/]*\//.test(u));
       if (!venueUrl || venueListed.has(venueUrl)) continue;
       const key = `unlisted-${e.site}-${e.key}`.slice(0, 90);
       events[key] = {

@@ -37,6 +37,18 @@ Also flagged: events **on sale with no page** on the website, pages whose checko
 
 Failed checks are open issues from the first audit (not absorbed into the baseline) until fixed or **✓ Accept**ed. New weekly events that pass every check join the baseline automatically; past events drop off after their date. Both sites run on the same schedule.
 
+## Restaurant & club venues (Paradiso, Tête-à-Tête, Goose Island JVC / JBR, Soul Street, BLING, Maiden Shanghai, The Mansion, Ronin)
+
+Plain event pages booked through SevenRooms (no ticket feed) — `lib/pages.ts`. Every event page on the venue's events listing is opened and checked:
+
+- the page loads; its name, date line ("31st December, 8PM") and start time are read for Across sites;
+- wrong weekdays in the page text and in the SEO / social-share description;
+- a description exists, and the page has an SEO meta description;
+- its own **BOOK NOW** (sevn.ly → SevenRooms experience) books the same event, on the same date, at this venue's SevenRooms (not another venue's);
+- every other link on the page and the listing.
+
+The venue's general "book a table" link (on most pages) is link-checked only. Pages without a single date (weekly nights, offers, "18th November – 30th December") are treated as ongoing.
+
 ## FIVE Palm Jumeirah (`/five-palm`)
 Checks every card on palmjumeirah.fivehotelsandresorts.com/experience-five/ — the Events slider and **every batch of the grid**, loaded the way its SHOW MORE button does (the site's own `admin-ajax.php?action=event_listing_filter`; ~76 cards):
 
@@ -60,7 +72,7 @@ Checks every card on palmjumeirah.fivehotelsandresorts.com/experience-five/ — 
 Failed checks and broken links found on a site's first audit are open issues too — they're never absorbed into the baseline. Scheduled runs audit all sites in parallel (~1.5 min).
 
 ## Across sites (`/across-sites`)
-The same event promoted on several sites (festive, FIVE Palm, FIVE LUXE, FIVE JVC, The Penthouse, Bohemia, Playa Pacha, Pacha ICONS) must say the same thing everywhere. Runs after the other site audits, from their data (no extra requests).
+The same event promoted on several sites (festive, the three hotels and every venue site) must say the same thing everywhere. Runs after the other site audits, from their data (no extra requests).
 
 - **Matching:** one site links to another's event page (after redirects), or — for the hotel's own events on festive + FIVE Palm — same date and a strong name + venue match (one-to-one).
 - **Compared:** name, date, start time, "from" price (flagged for review — accept if intended), description, SEO title, meta description, share title / description (copy must be identical; a card teaser that is an exact excerpt of the full copy counts as identical), plus missing / placeholder share images, copy reused from another event, and events promoted on festive / FIVE Palm that the venue no longer lists.
@@ -74,6 +86,7 @@ The same event promoted on several sites (festive, FIVE Palm, FIVE LUXE, FIVE JV
 | Bohemia | `/events` + event pages · `bohemiaweb.fivepachaworkers.com` · `vip.bohemiadubai.com?external_id=…` |
 | Playa Pacha | `/events` + event pages · `playapachaweb.fivepachaworkers.com` (and `iconsdubaiweb…` for ICONS pages) · `vip.playapachadubai.com` / `vip.pachaicons.com` |
 | Pacha ICONS | `pachaicons.com/events` + `/dubai/events/…` pages · `iconsdubaiweb.fivepachaworkers.com` · `vip.pachaicons.com` |
+| Restaurant & club venues | each venue's events listing + event pages · SevenRooms experience pages (via sevn.ly) |
 | FIVE Palm | `/experience-five/` page · each card's destination page (venue sites, SevenRooms, hotel pages) |
 | SevenRooms | `sevn.ly/…` → `sevenrooms.com/experiences/…` |
 

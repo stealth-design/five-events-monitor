@@ -180,12 +180,14 @@ interface Button {
   url: string;
 }
 /** Removes every element Webflow hides for this item (class "w-condition-invisible"), children included. */
-export function stripHidden(html: string): string {
+export function stripHidden(html: string, extraClasses: string[] = []): string {
   let out = html;
+  const extra = extraClasses.map((c) => `|${c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).join('');
+  const hiddenTag = new RegExp(`<([a-z][a-z0-9]*)\\b[^>]*class="(?:[^"]*\\s)?(?:w-condition-invisible|hide|hidden${extra})(?:\\s[^"]*)?"[^>]*>`, 'i');
   for (let guard = 0; guard < 500; guard++) {
     // Webflow's conditional visibility, plus plain "hide"/"hidden" classes (not "hide_desktop" / "hide_mobile",
     // which are hidden on one screen size only).
-    const m = /<([a-z][a-z0-9]*)\b[^>]*class="(?:[^"]*\s)?(?:w-condition-invisible|hide|hidden)(?:\s[^"]*)?"[^>]*>/i.exec(out);
+    const m = hiddenTag.exec(out);
     if (!m) break;
     const tag = m[1].toLowerCase();
     const start = m.index;

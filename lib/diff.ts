@@ -172,7 +172,10 @@ export function diffSnapshots(
     const owner = Object.values(to.events).find((e) => e.url === url || e.titleUrl === url || e.pageUrl === url || !!e.otherLinks?.includes(url));
     // Links of events that are gone are covered by the removed/unpublished change above.
     if (!owner) continue;
-    const name = eventName(owner);
+    // A link in the menu / banner / footer of every page belongs to the site, not to one event.
+    const listed = Object.values(to.events).filter((e) => !e.transient);
+    const everywhere = listed.length >= 3 && listed.every((e) => e.otherLinks?.includes(url));
+    const name = everywhere ? 'on every event page (menu, banner or footer)' : eventName(owner);
     if (isBad(now.status) && !isBad(before?.status)) {
       // Booking / event links are critical; menu, footer and description links are warnings.
       const isEventLink = owner.url === url || owner.titleUrl === url || owner.pageUrl === url;

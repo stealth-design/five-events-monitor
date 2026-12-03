@@ -7,6 +7,7 @@ import { collectCross } from './cross';
 import { auditFestivePages } from './festive';
 import { HUBS, collectHub, isHub } from './hub';
 import { VENUES, collectVenue } from './venue';
+import { PAGE_VENUES, collectPages, isPagesVenue } from './pages';
 import { getSchedule } from './schedule';
 import { collectEvents } from './scrape';
 import { SITES, type SiteConfig } from './sites';
@@ -59,6 +60,7 @@ async function pushRun(site: SiteConfig, run: RunRecord) {
 async function collect(site: SiteConfig): Promise<{ events: Record<string, EventRecord>; links: Record<string, LinkResult> }> {
   if (site.id === 'cross') return collectCross();
   if (isHub(site.id)) return collectHub(HUBS[site.id]);
+  if (isPagesVenue(site.id)) return collectPages(PAGE_VENUES[site.id]);
   if (site.id !== 'festive') return collectVenue(VENUES[site.id as keyof typeof VENUES]);
   const events = await collectEvents();
   // Cards vs their event pages (and venue pages), plus every link on those pages.
@@ -113,8 +115,19 @@ export async function runAudit(siteId: SiteId, trigger: RunRecord['trigger']): P
         baselineChanged = true;
       }
     }
-    // Weekly listings: new events that pass every check join the baseline on their own.
     const autoAdded = new Set<string>();
+    // "Across sites" rows only exist to carry their checks: a row that appears (an event newly shared, or the
+    // sites list grew) or goes (no longer shared) updates the baseline by itself; its failed checks stay open.
+    if (site.id === 'cross' && !isBaseline) {
+      for (const k of Object.keys(ref.events)) if (!events[k]) delete ref.events[k];
+      for (const [k, e] of Object.entries(events)) {
+        if (ref.events[k]) continue;
+        ref.events[k] = { ...e, problems: [] };
+        autoAdded.add(k);
+      }
+      baselineChanged = true;
+    }
+    // Weekly listings: new events that pass every check join the baseline on their own.
     if (site.autoAcceptNew && !isBaseline) {
       for (const [k, e] of Object.entries(events)) {
         if (ref.events[k] || e.problems?.length) continue;
@@ -142,7 +155,10 @@ export async function runAudit(siteId: SiteId, trigger: RunRecord['trigger']): P
 
     // Expected housekeeping is shown on the dashboard but never alerted on.
     const alertable = changes.filter(
-      (c) => c.type !== 'event_ended' && !(c.type === 'event_added' && c.eventKey && autoAdded.has(c.eventKey)),
+      (c) =>
+        c.type !== 'event_ended' &&
+        !(c.type === 'event_added' && c.eventKey && autoAdded.has(c.eventKey)) &&
+        !(site.id === 'cross' && (c.type === 'event_added' || c.type === 'event_removed' || c.type === 'event_unpublished')),
     );
     // First audit of a site: alert on the failed checks it found (there's no "previous" to diff against).
     const firstAlerts = isBaseline ? deviations : [];
