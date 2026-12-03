@@ -364,7 +364,7 @@ function CompareDialog({ state, onClose, onDone }: { state: DashboardState; onCl
         <h2 id="cmp-title">Compare across sites</h2>
         {phase === 'confirm' && (
           <p className="muted">
-            To compare what’s live right now, every site is audited again first — festive, the three hotels and the three venues, all at
+            To compare what’s live right now, every site is audited again first — festive, the three hotels and every venue, all at
             once — and then compared. This takes about a minute.
           </p>
         )}
