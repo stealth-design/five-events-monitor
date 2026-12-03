@@ -163,7 +163,9 @@ interface Button {
 export function stripHidden(html: string): string {
   let out = html;
   for (let guard = 0; guard < 500; guard++) {
-    const m = /<([a-z][a-z0-9]*)\b[^>]*class="[^"]*\bw-condition-invisible\b[^"]*"[^>]*>/i.exec(out);
+    // Webflow's conditional visibility, plus plain "hide"/"hidden" classes (not "hide_desktop" / "hide_mobile",
+    // which are hidden on one screen size only).
+    const m = /<([a-z][a-z0-9]*)\b[^>]*class="(?:[^"]*\s)?(?:w-condition-invisible|hide|hidden)(?:\s[^"]*)?"[^>]*>/i.exec(out);
     if (!m) break;
     const tag = m[1].toLowerCase();
     const start = m.index;
@@ -200,8 +202,14 @@ function ownButtons(html: string, pageUrl: string, site: string): Button[] {
     if (half) label = half[1];
     if (!/book|buy|ticket|reserv|access|guest\s*list|rsvp|table/i.test(label)) continue;
     let href = decode(/href="([^"]*)"/.exec(attrs)?.[1] ?? '');
-    if (href.startsWith('/')) href = site + href;
     if (!href || href === '#' || href.startsWith('#')) href = `${pageUrl}#tickets`;
+    else {
+      try {
+        href = new URL(href, pageUrl).toString(); // relative to the page actually loaded (after redirects)
+      } catch {
+        href = site + href;
+      }
+    }
     const k = `${label}|${href}`;
     if (!seen.has(k)) {
       seen.add(k);
@@ -296,7 +304,9 @@ export async function collectVenue(v: VenueConfig): Promise<{ events: Record<str
   const destinations = new Set<string>();
   const parsed = pages.map((p) => {
     const html = p.res.body;
-    const buttons = p.res.status === 200 ? ownButtons(html, p.url, v.site) : [];
+    // Links are relative to where the page really is — e.g. Pacha ICONS nights listed on Playa Pacha
+    // 301-redirect to pachaicons.com, so "/artist/pawsa" there means pachaicons.com/artist/pawsa.
+    const buttons = p.res.status === 200 ? ownButtons(html, p.res.finalUrl || p.url, v.site) : [];
     // Fourvenues links are verified from their address (its firewall answers automated requests with 403).
     for (const b of buttons) if (!b.url.startsWith(v.site) && !/fourvenues\.com/.test(b.url)) destinations.add(b.url);
     return { ...p, html, buttons };
@@ -338,14 +348,35 @@ export async function collectVenue(v: VenueConfig): Promise<{ events: Record<str
       .join(' \n ');
     const refIso = pageIso ?? feedIso;
     const ref = refIso ? new Date(`${refIso}T12:00:00Z`) : undefined;
+    // Pages that redirect to another site (e.g. Pacha ICONS nights): say where the fix has to happen.
+    const finalHost = (() => {
+      try {
+        return new URL(p.res.finalUrl).hostname.replace(/^www\./, '');
+      } catch {
+        return '';
+      }
+    })();
+    const movedTo = finalHost && !v.site.includes(finalHost) ? `, on ${finalHost} — this page redirects there` : '';
     // Weekday mistakes anywhere visitors can read them.
-    problems.push(...weekdayProblems([visibleText, metaText].join(' \n '), ref));
+    problems.push(...weekdayProblems(visibleText, ref).map((x) => ({ ...x, message: `${x.message} (in the page text)` })));
+    problems.push(
+      ...weekdayProblems(metaText, ref).map((x) => ({
+        ...x,
+        id: `meta-${x.id}`,
+        title: 'Wrong weekday in the SEO / social-preview description',
+        message: `${x.message} This is the page’s meta / Open Graph / Twitter description — what Google results and WhatsApp or social link previews show (Webflow: page settings → SEO and Open Graph)${movedTo}.`,
+      })),
+    );
     // The event's description: the one the page fills in from the ticket feed, else the page's own meta description.
     const metaTag = /<meta\b[^>]*\bname="description"[^>]*>/i.exec(p.html)?.[0] ?? '';
     const metaDescription = decode(/\bcontent="([^"]*)"/i.exec(metaTag)?.[1] ?? '');
     const richText = clean(/<div[^>]*class="[^"]*\bw-richtext\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i.exec(stripHidden(p.html))?.[1] ?? '');
     const description = clean(ev?.description ?? '') || richText || metaDescription;
-    problems.push(...descriptionProblems(description, pageIso ?? feedIso, { required: p.res.status === 200 }));
+    problems.push(
+      ...descriptionProblems(description, pageIso ?? feedIso, { required: p.res.status === 200 }).map((x) =>
+        x.id.startsWith('weekday:') ? { ...x, message: `${x.message} (in the event description)` } : x,
+      ),
+    );
     // Listing card (events page) vs this page: same event name, same date and weekday.
     const card = clean(listingCard(listing.body, p.slug));
     if (card) {
@@ -496,7 +527,10 @@ export async function collectVenue(v: VenueConfig): Promise<{ events: Record<str
       rolling: !pageIso || undefined,
       checkout: ev ? `${ev.name} · ${display(feedIso)} · ${checkoutRef(ev)}` : '',
       bookings: [...new Set(p.buttons.map((b) => b.label))],
-      otherLinks: p.res.status === 200 ? allLinks(p.html, p.url).filter((u) => u !== p.url && !p.buttons.some((b) => b.url === u)) : [],
+      otherLinks:
+        p.res.status === 200
+          ? allLinks(p.html, p.res.finalUrl || p.url).filter((u) => u !== p.url && u !== p.res.finalUrl && !p.buttons.some((b) => b.url === u))
+          : [],
       problems: problems.filter((x, i) => problems.findIndex((y) => y.id === x.id) === i),
     };
   }

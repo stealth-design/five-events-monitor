@@ -152,7 +152,11 @@ export function diffSnapshots(
         severity: isEventLink ? 'critical' : 'warning',
         eventKey: owner.key,
         title: `Broken link: ${name}`,
-        detail: `${url} returns ${now.code || 'no response'}${now.code === 404 ? ' (page not found)' : ''}.`,
+        detail: `${url} returns ${now.code || 'no response'}${now.code === 404 ? ' (page not found)' : ''}${
+          owner.pageUrl && to.links[owner.pageUrl]?.finalUrl && !owner.pageUrl.includes(new URL(to.links[owner.pageUrl].finalUrl!).hostname.replace(/^www\./, ''))
+            ? ` — the link is on ${new URL(to.links[owner.pageUrl].finalUrl!).hostname}, where this page redirects`
+            : ''
+        }.`,
         url,
       });
     } else if (now.status === 'ok' && isBad(before?.status)) {
