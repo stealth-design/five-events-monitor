@@ -37,6 +37,28 @@ Also flagged: events **on sale with no page** on the website, pages whose checko
 
 Failed checks are open issues from the first audit (not absorbed into the baseline) until fixed or **✓ Accept**ed. New weekly events that pass every check join the baseline automatically; past events drop off after their date. Both sites run on the same schedule.
 
+## FIVE Palm Jumeirah (`/five-palm`)
+Checks every card on palmjumeirah.fivehotelsandresorts.com/experience-five/ (the Events slider and the grid below it):
+
+| Check | |
+|---|---|
+| **BOOK NOW / title link open the same event** | Destination page name must match the card (date-only SevenRooms names are skipped); dated venue pages must match the card's date |
+| **Title and BOOK NOW go to the same place** | Unless the title opens the hotel's own details page (by design) |
+| **SevenRooms venue** | `sevenrooms.com/experiences/<venue>/…` should be the card's venue (or the group) |
+| **WhatsApp message** | Must be about this card (generic "about Bohemia" is fine) |
+| **Past events still listed** | Card date (or range end) has passed |
+
+## Content checks (every site)
+| | |
+|---|---|
+| **Names** | Listing/homepage card ↔ event page ↔ checkout / VIP / SevenRooms / venue page |
+| **Dates** | Card date & weekday ↔ page date ↔ checkout ↔ VIP; dates written in descriptions must be the event's date (±1 day); every "weekday + date" in visible text, feed descriptions and meta / social-share descriptions must be the right weekday |
+| **Descriptions** | Must exist; festive card description must come from its event page |
+| **Prices** | Festive card "From AED" = lowest adult price on the event page |
+| **Links** | Booking links (critical) and every other link on event pages — menus, descriptions, footers (warning) |
+
+Failed checks and broken links found on a site's first audit are open issues too — they're never absorbed into the baseline. Scheduled runs audit all sites in parallel (~1.5 min).
+
 ### Data sources (all public — what a visitor's browser loads; no logins or private APIs)
 | Site | Read |
 |---|---|
@@ -44,6 +66,7 @@ Failed checks are open issues from the first audit (not absorbed into the baseli
 | The Penthouse | `/dubai/events` + event pages · `penthouseweb.fivepachaworkers.com` (ticket feed the pages load) · `vip.thepenthouse.co/?external_id=…` |
 | Bohemia | `/events` + event pages · `bohemiaweb.fivepachaworkers.com` · `vip.bohemiadubai.com?external_id=…` |
 | Playa Pacha | `/events` + event pages · `playapachaweb.fivepachaworkers.com` (and `iconsdubaiweb…` for ICONS pages) · `vip.playapachadubai.com` / `vip.pachaicons.com` |
+| FIVE Palm | `/experience-five/` page · each card's destination page (venue sites, SevenRooms, hotel pages) |
 | SevenRooms | `sevn.ly/…` → `sevenrooms.com/experiences/…` |
 
 Venue settings (sites, feeds, VIP hosts, intended bookings) live in `VENUES` in `lib/venue.ts`.

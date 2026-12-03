@@ -3,6 +3,8 @@ import { hasEnded } from './dates';
 import { diffSnapshots } from './diff';
 import { checkLinks, isBad } from './links';
 import { notifierStatus, notify } from './notify';
+import { auditFestivePages } from './festive';
+import { HUBS, collectHub } from './hub';
 import { VENUES, collectVenue } from './venue';
 import { getSchedule } from './schedule';
 import { collectEvents } from './scrape';
@@ -41,6 +43,8 @@ function ideal(s: Snapshot): Snapshot {
     if (e.transient) delete copy.events[k];
     else if (e.problems) e.problems = [];
   }
+  // Broken links aren't part of the ideal either: they stay open issues until fixed.
+  for (const [u, l] of Object.entries(copy.links)) if (isBad(l.status)) delete copy.links[u];
   return copy;
 }
 
@@ -51,9 +55,14 @@ async function pushRun(site: SiteConfig, run: RunRecord) {
 }
 
 async function collect(site: SiteConfig): Promise<{ events: Record<string, EventRecord>; links: Record<string, LinkResult> }> {
+  if (site.id === 'fivepalm') return collectHub(HUBS.fivepalm);
   if (site.id !== 'festive') return collectVenue(VENUES[site.id]);
   const events = await collectEvents();
-  return { events, links: await checkLinks(urlsFor(Object.values(events))) };
+  // Cards vs their event pages (and venue pages), plus every link on those pages.
+  const links = await auditFestivePages(events);
+  const rest = urlsFor(Object.values(events)).filter((u) => !links[u]);
+  if (rest.length) Object.assign(links, await checkLinks(rest));
+  return { events, links };
 }
 
 export async function runAudit(siteId: SiteId, trigger: RunRecord['trigger']): Promise<RunRecord> {

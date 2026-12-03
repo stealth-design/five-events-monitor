@@ -1,5 +1,6 @@
 import { BROWSER_HEADERS } from './config';
-import { hasEnded } from './dates';
+import { descriptionProblems, hasEnded, shownDateProblem, weekdayProblems } from './dates';
+import { checkLinks } from './links';
 import { clean, decode } from './scrape';
 import type { EventRecord, LinkResult, LinkStatus, Problem } from './types';
 
@@ -70,19 +71,21 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 interface FeedEvent {
   event_id: string;
   name: string;
+  /** Shown on the event page (filled in by the page's script) */
+  description?: string;
   slug: string;
   date?: string;
   iframe?: { tag_url?: string };
   prices?: { general_access?: number | null; tickets?: { _id?: string }[] };
 }
 
-interface Fetched {
+export interface Fetched {
   status: number;
   finalUrl: string;
   body: string;
 }
 
-async function fetchPage(url: string, accept = 'text/html'): Promise<Fetched> {
+export async function fetchPage(url: string, accept = 'text/html'): Promise<Fetched> {
   try {
     const r = await fetch(url, {
       headers: { ...BROWSER_HEADERS, Accept: accept },
@@ -99,7 +102,7 @@ async function fetchPage(url: string, accept = 'text/html'): Promise<Fetched> {
 const linkStatus = (code: number): LinkStatus =>
   code >= 200 && code < 400 ? 'ok' : code === 404 || code === 410 ? 'broken' : code === 403 || code === 429 ? 'blocked' : 'error';
 
-function toLink(url: string, f: Fetched): LinkResult {
+export function toLink(url: string, f: Fetched): LinkResult {
   return { url, status: linkStatus(f.status), code: f.status, finalUrl: f.finalUrl !== url ? f.finalUrl : undefined, checkedAt: new Date().toISOString() };
 }
 
@@ -107,7 +110,7 @@ function toLink(url: string, f: Fetched): LinkResult {
 const STOP = new Set(
   'the at every from night dubai dubais of and a in pm 1pm 7pm 10pm 8pm club s th st nd rd vip booking monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december'.split(' '),
 );
-function tokens(s: string, extraStop: string[] = []): Set<string> {
+export function tokens(s: string, extraStop: string[] = []): Set<string> {
   return new Set(
     s
       .toLowerCase()
@@ -115,7 +118,7 @@ function tokens(s: string, extraStop: string[] = []): Set<string> {
       .replace(/[̀-ͯ]/g, '')
       .replace(/[’']/g, '')
       .match(/[a-z0-9]+/g)
-      ?.filter((t) => !STOP.has(t) && !extraStop.includes(t) && !/^\d+$/.test(t)) ?? [],
+      ?.filter((t) => !STOP.has(t) && !extraStop.includes(t) && !/^\d+(st|nd|rd|th)?$/.test(t)) ?? [],
   );
 }
 /** Share of the shorter name's words found in the other (0–1). */
@@ -136,12 +139,12 @@ function isoFromFeed(d?: string): string | undefined {
   const mi = MONTHS.indexOf(m[2].toUpperCase());
   return mi < 0 ? undefined : `${m[3]}-${String(mi + 1).padStart(2, '0')}-${m[1].padStart(2, '0')}`;
 }
-function isoFromSlug(slug: string): string | undefined {
+export function isoFromSlug(slug: string): string | undefined {
   const m = /(\d{2})(\d{2})(\d{4})$/.exec(slug);
   return m ? `${m[3]}-${m[2]}-${m[1]}` : undefined;
 }
 /** "2026-12-02" → "WED 02 DEC 2026" (the format dates.ts understands) */
-function display(iso?: string): string {
+export function display(iso?: string): string {
   if (!iso) return '';
   const [y, m, d] = iso.split('-').map(Number);
   const dow = DAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
@@ -157,7 +160,7 @@ interface Button {
   url: string;
 }
 /** Removes every element Webflow hides for this item (class "w-condition-invisible"), children included. */
-function stripHidden(html: string): string {
+export function stripHidden(html: string): string {
   let out = html;
   for (let guard = 0; guard < 500; guard++) {
     const m = /<([a-z][a-z0-9]*)\b[^>]*class="[^"]*\bw-condition-invisible\b[^"]*"[^>]*>/i.exec(out);
@@ -208,7 +211,36 @@ function ownButtons(html: string, pageUrl: string, site: string): Button[] {
   return out;
 }
 
-async function pool<T, R>(items: T[], fn: (t: T) => Promise<R>): Promise<R[]> {
+/** The listing card (Webflow CMS item) that links to this event page. */
+function listingCard(listingHtml: string, slug: string): string {
+  const i = listingHtml.indexOf(`/${slug}"`);
+  if (i < 0) return '';
+  const start = Math.max(listingHtml.lastIndexOf('w-dyn-item', i), listingHtml.lastIndexOf('role="listitem"', i));
+  if (start < 0) return '';
+  const next = listingHtml.slice(i).search(/w-dyn-item|role="listitem"/);
+  return listingHtml.slice(start, next < 0 ? undefined : i + next);
+}
+
+const SKIP_LINK = /instagram|facebook|tiktok|youtube|linkedin|spotify|whatsapp|wa\.me|tripadvisor|twitter\.com|\bx\.com|pinterest|fourvenues\.com|google\.com\/maps|goo\.gl/i;
+
+/** Every checkable link in a page's visible markup, absolute and de-duplicated. */
+function allLinks(html: string, base: string): string[] {
+  const markup = stripHidden(html.replace(/<(script|style|noscript)\b[\s\S]*?<\/\1>/gi, ''));
+  const out = new Set<string>();
+  for (const m of markup.matchAll(/<a\b[^>]*?href="([^"]+)"/gi)) {
+    let h = decode(m[1]).split('#')[0].trim();
+    if (!h || /^(tel:|mailto:|javascript:|sms:)/i.test(h) || SKIP_LINK.test(h)) continue;
+    try {
+      h = new URL(h, base).toString();
+    } catch {
+      continue;
+    }
+    if (/^https?:\/\//.test(h)) out.add(h);
+  }
+  return [...out];
+}
+
+export async function pool<T, R>(items: T[], fn: (t: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length);
   let i = 0;
   await Promise.all(
@@ -279,6 +311,8 @@ export async function collectVenue(v: VenueConfig): Promise<{ events: Record<str
 
   const events: Record<string, EventRecord> = {};
   const usedFeedIds = new Set<string>();
+  /** Dates of pages that sell through this venue's own feed (for the "on sale with no page" range). */
+  const ownFeedIsos: string[] = [];
 
   for (const p of parsed) {
     links[p.url] = toLink(p.url, p.res);
@@ -289,8 +323,37 @@ export async function collectVenue(v: VenueConfig): Promise<{ events: Record<str
     const feed = await feedFor(pageFeed);
     const ev = eventId ? feed.get(eventId) : undefined;
     if (ev && pageFeed === v.feed) usedFeedIds.add(ev.event_id);
+    if (pageFeed === v.feed) {
+      const iso = isoFromSlug(p.slug) ?? isoFromFeed(ev?.date);
+      if (iso) ownFeedIsos.push(iso);
+    }
     const pageIso = isoFromSlug(p.slug);
     const feedIso = isoFromFeed(ev?.date);
+    // Wrong weekday anywhere in the visible text (e.g. "Thursday, 5 December" when 5 Dec is a Saturday).
+    // Checks what visitors read: the page's own text, the description its script fills in from the ticket
+    // feed, and the meta / social-share descriptions (Google results, WhatsApp previews).
+    const visibleText = clean(stripHidden(p.html.replace(/<(script|style|noscript)\b[\s\S]*?<\/\1>/gi, '')));
+    const metaText = [...p.html.matchAll(/<meta\b[^>]*(?:name|property)="(?:description|og:description|twitter:description)"[^>]*>/gi)]
+      .map((m) => decode(/content="([^"]*)"/.exec(m[0])?.[1] ?? ''))
+      .join(' \n ');
+    const refIso = pageIso ?? feedIso;
+    const ref = refIso ? new Date(`${refIso}T12:00:00Z`) : undefined;
+    // Weekday mistakes anywhere visitors can read them.
+    problems.push(...weekdayProblems([visibleText, metaText].join(' \n '), ref));
+    // The event's description: the one the page fills in from the ticket feed, else the page's own meta description.
+    const metaTag = /<meta\b[^>]*\bname="description"[^>]*>/i.exec(p.html)?.[0] ?? '';
+    const metaDescription = decode(/\bcontent="([^"]*)"/i.exec(metaTag)?.[1] ?? '');
+    const richText = clean(/<div[^>]*class="[^"]*\bw-richtext\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i.exec(stripHidden(p.html))?.[1] ?? '');
+    const description = clean(ev?.description ?? '') || richText || metaDescription;
+    problems.push(...descriptionProblems(description, pageIso ?? feedIso, { required: p.res.status === 200 }));
+    // Listing card (events page) vs this page: same event name, same date and weekday.
+    const card = clean(listingCard(listing.body, p.slug));
+    if (card) {
+      if (nameMatch(h1, card, stop) < NAME_OK) {
+        problems.push({ id: 'listing-name', severity: 'critical', title: 'Listing card shows a different event', message: `Events page card: “${card.slice(0, 120)}” → page “${h1}”.` });
+      }
+      problems.push(...shownDateProblem('listing card', card, refIso, 'listing'));
+    }
 
     if (p.res.status !== 200) {
       problems.push({ id: 'page', severity: 'critical', title: 'Event page not loading', message: `The page returns ${p.res.status || 'no response'}.` });
@@ -433,9 +496,16 @@ export async function collectVenue(v: VenueConfig): Promise<{ events: Record<str
       rolling: !pageIso || undefined,
       checkout: ev ? `${ev.name} · ${display(feedIso)} · ${checkoutRef(ev)}` : '',
       bookings: [...new Set(p.buttons.map((b) => b.label))],
-      problems,
+      otherLinks: p.res.status === 200 ? allLinks(p.html, p.url).filter((u) => u !== p.url && !p.buttons.some((b) => b.url === u)) : [],
+      problems: problems.filter((x, i) => problems.findIndex((y) => y.id === x.id) === i),
     };
   }
+
+  // 4. Every other link on the event pages and the events page (menus, descriptions, footers): checked once each.
+  const other = new Set<string>();
+  for (const e of Object.values(events)) for (const u of e.otherLinks ?? []) if (!links[u] && !external.has(u)) other.add(u);
+  for (const u of allLinks(listing.body, LISTING)) if (!links[u] && !external.has(u) && !events[u.split('/').pop() ?? '']) other.add(u);
+  Object.assign(links, await checkLinks([...other]));
 
   // Rolling pages: no date in the address, and their event is moved on each week (e.g. the Skyline
   // Night Brunch page always sells the current brunch). Later dates of the same event are expected
@@ -445,8 +515,12 @@ export async function collectVenue(v: VenueConfig): Promise<{ events: Record<str
     .map((p) => events[p.slug].checkout?.split(' · ')[0] ?? '')
     .filter(Boolean);
 
-  // 3. On sale in the ticket feed, but no page on the website (upcoming only)
+  // 3. On sale in the ticket feed, but no page on the website (upcoming only). Only dates within the range
+  // the events page already covers — later dates (e.g. next month, on sale early) just aren't published yet.
+  const horizon = [...ownFeedIsos].sort().pop();
   for (const ev of feedList) {
+    const evIso = isoFromFeed(ev.date);
+    if (horizon && evIso && evIso > horizon) continue;
     if (usedFeedIds.has(ev.event_id)) continue;
     if (rollingNames.some((n) => nameMatch(n, ev.name, stop) >= 0.8)) continue;
     const iso = isoFromFeed(ev.date);

@@ -1,4 +1,5 @@
 import { SITE } from './config';
+import { HUBS } from './hub';
 import { VENUES } from './venue';
 import type { SiteId } from './types';
 
@@ -58,6 +59,16 @@ export const SITES: Record<SiteId, SiteConfig> = {
     prefix: 'playapacha:',
     autoAcceptNew: true,
     heading: ['Playa Pacha events', 'booking & checkout checks'],
+  },
+  fivepalm: {
+    id: 'fivepalm',
+    name: 'FIVE Palm Jumeirah',
+    tab: 'FIVE Palm',
+    path: '/five-palm',
+    url: HUBS.fivepalm.url,
+    prefix: 'fivepalm:',
+    autoAcceptNew: true,
+    heading: ['FIVE Palm Jumeirah events', 'where every card sends people'],
   },
 };
 

@@ -14,7 +14,7 @@ const FIELDS: { key: keyof EventRecord; label: string; fmt?: (v: unknown) => str
   { key: 'hotel', label: 'Hotel', fmt: (v) => hotelLabel(String(v)) },
   { key: 'categories', label: 'Category', fmt: (v) => (v as string[]).map(catLabel).join(', ') },
   { key: 'description', label: 'Description' },
-  { key: 'url', label: '“Learn More” link', fmt: (v) => String(v ?? '').replace(/\/+$/, '') },
+  { key: 'url', label: 'Booking link', fmt: (v) => String(v ?? '').replace(/\/+$/, '') },
   { key: 'titleUrl', label: 'Title link', fmt: (v) => String(v ?? '').replace(/\/+$/, '') },
   { key: 'checkout', label: 'Checkout event', fmt: (v) => String(v ?? '') },
 ];
@@ -132,7 +132,7 @@ export function diffSnapshots(
       title: `${gone ? 'Unpublished / draft' : 'Removed'}: ${eventName(prev)}`,
       detail: gone
         ? `No longer published and its page now returns ${status.code}. It was set to draft, made private or deleted.`
-        : `Gone from the homepage and WordPress listing${status ? ` (page returns ${status.code || 'no response'})` : ''}.`,
+        : `No longer listed on the site${prev.date ? ` (was for ${prev.date})` : ''}${status ? `; its page still returns ${status.code || 'no response'}` : ''}.`,
       url: page,
     });
   }
@@ -140,14 +140,16 @@ export function diffSnapshots(
   for (const [url, now] of Object.entries(to.links)) {
     if (removedUrls.has(url)) continue;
     const before = from.links[url];
-    const owner = Object.values(to.events).find((e) => e.url === url || e.titleUrl === url || e.pageUrl === url);
+    const owner = Object.values(to.events).find((e) => e.url === url || e.titleUrl === url || e.pageUrl === url || !!e.otherLinks?.includes(url));
     // Links of events that are gone are covered by the removed/unpublished change above.
     if (!owner) continue;
     const name = eventName(owner);
     if (isBad(now.status) && !isBad(before?.status)) {
+      // Booking / event links are critical; menu, footer and description links are warnings.
+      const isEventLink = owner.url === url || owner.titleUrl === url || owner.pageUrl === url;
       changes.push({
         type: 'link_broken',
-        severity: 'critical',
+        severity: isEventLink ? 'critical' : 'warning',
         eventKey: owner.key,
         title: `Broken link: ${name}`,
         detail: `${url} returns ${now.code || 'no response'}${now.code === 404 ? ' (page not found)' : ''}.`,

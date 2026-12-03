@@ -41,6 +41,14 @@ async function writeFile(d: FileData) {
 }
 const alive = (e?: { exp?: number }) => !!e && (!e.exp || e.exp > Date.now());
 
+/** File mode: one read-modify-write at a time, so audits running in parallel can't overwrite each other. */
+let queue: Promise<unknown> = Promise.resolve();
+function exclusive<T>(fn: () => Promise<T>): Promise<T> {
+  const run = queue.then(fn, fn);
+  queue = run.catch(() => undefined);
+  return run;
+}
+
 export async function getJSON<T>(key: string): Promise<T | null> {
   if (storageMode() === 'redis') {
     const v = (await redis(['GET', PREFIX + key])) as string | null;
@@ -55,9 +63,11 @@ export async function setJSON(key: string, value: unknown): Promise<void> {
     await redis(['SET', PREFIX + key, JSON.stringify(value)]);
     return;
   }
-  const d = await readFile();
-  d[key] = { v: JSON.stringify(value) };
-  await writeFile(d);
+  await exclusive(async () => {
+    const d = await readFile();
+    d[key] = { v: JSON.stringify(value) };
+    await writeFile(d);
+  });
 }
 
 /** Returns true if the lock was acquired. */
@@ -65,11 +75,13 @@ export async function acquireLock(key: string, ttlSeconds: number): Promise<bool
   if (storageMode() === 'redis') {
     return (await redis(['SET', PREFIX + key, '1', 'NX', 'EX', ttlSeconds])) === 'OK';
   }
-  const d = await readFile();
-  if (alive(d[key])) return false;
-  d[key] = { v: '1', exp: Date.now() + ttlSeconds * 1000 };
-  await writeFile(d);
-  return true;
+  return exclusive(async () => {
+    const d = await readFile();
+    if (alive(d[key])) return false;
+    d[key] = { v: '1', exp: Date.now() + ttlSeconds * 1000 };
+    await writeFile(d);
+    return true;
+  });
 }
 
 export async function isLocked(key: string): Promise<boolean> {
@@ -82,7 +94,9 @@ export async function releaseLock(key: string): Promise<void> {
     await redis(['DEL', PREFIX + key]);
     return;
   }
-  const d = await readFile();
-  delete d[key];
-  await writeFile(d);
+  await exclusive(async () => {
+    const d = await readFile();
+    delete d[key];
+    await writeFile(d);
+  });
 }

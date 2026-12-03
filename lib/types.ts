@@ -43,6 +43,8 @@ export interface EventRecord {
   checkout?: string;
   /** Booking buttons on the event page */
   bookings?: string[];
+  /** Every other link on the event page (menus, descriptions, footers) — checked for breakage */
+  otherLinks?: string[];
   /** Failed checks — open issues until fixed or accepted */
   problems?: Problem[];
   /** Exists only to report a problem (e.g. "on sale with no page"); never part of the baseline */
@@ -115,7 +117,7 @@ export interface Schedule {
   updatedAt?: string;
 }
 
-export type SiteId = 'festive' | 'penthouse' | 'bohemia' | 'playapacha';
+export type SiteId = 'festive' | 'penthouse' | 'bohemia' | 'playapacha' | 'fivepalm';
 
 export interface DashboardState {
   siteId: SiteId;

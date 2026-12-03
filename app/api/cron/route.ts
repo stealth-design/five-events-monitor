@@ -30,15 +30,14 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ skipped: true, reason: 'Not due yet (or schedule is off)' });
   }
 
-  // Every site is audited on the same schedule, one after the other.
+  // Every site is audited on the same schedule, all at once (each is a different website, and
+  // together they'd take too long one after another for Vercel's 5-minute limit).
   after(async () => {
-    for (const site of SITE_IDS) {
-      try {
-        await runAudit(site, 'scheduled');
-      } catch (err) {
-        console.error(`Scheduled ${site} audit did not run:`, err instanceof Error ? err.message : err);
-      }
-    }
+    await Promise.all(
+      SITE_IDS.map((site) =>
+        runAudit(site, 'scheduled').catch((err) => console.error(`Scheduled ${site} audit did not run:`, err instanceof Error ? err.message : err)),
+      ),
+    );
   });
   return NextResponse.json({ started: true });
 }

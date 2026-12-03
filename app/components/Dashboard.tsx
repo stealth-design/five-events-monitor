@@ -166,9 +166,7 @@ function PenthouseRow({ e, link, issue }: { e: EventRecord; link?: LinkResult; i
         {checkoutName ? (
           <>
             {checkoutName}
-            <div className="ev-sub">
-              {checkoutDate} · {code}
-            </div>
+            <div className="ev-sub">{[checkoutDate, code].filter(Boolean).join(' · ')}</div>
           </>
         ) : (
           <span className="muted">No checkout</span>
@@ -681,9 +679,9 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
                   {isPenthouse ? (
                     <tr>
                       <th>Page</th>
-                      <th>Event page</th>
+                      <th>{state.siteId === 'fivepalm' ? 'Event card' : 'Event page'}</th>
                       <th>Date</th>
-                      <th>Checkout opens (BUY NOW)</th>
+                      <th>{state.siteId === 'fivepalm' ? 'BOOK NOW opens' : 'Checkout opens (BUY NOW)'}</th>
                       <th>Booking buttons checked</th>
                     </tr>
                   ) : (

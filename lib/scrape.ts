@@ -1,4 +1,5 @@
 import { BROWSER_HEADERS, SITE } from './config';
+import { weekdayProblems } from './dates';
 import type { EventRecord } from './types';
 
 const ENTITIES: Record<string, string> = {
@@ -127,6 +128,7 @@ export async function collectEvents(): Promise<Record<string, EventRecord>> {
       date: c.date,
       price: c.price,
       description: c.description,
+      problems: weekdayProblems(`${c.date} ${c.title} ${c.description}`),
       url: c.url,
       titleUrl: c.titleUrl,
       onHomepage: true,
