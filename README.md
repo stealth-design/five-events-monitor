@@ -38,7 +38,7 @@ Also flagged: events **on sale with no page** on the website, pages whose checko
 Failed checks are open issues from the first audit (not absorbed into the baseline) until fixed or **✓ Accept**ed. New weekly events that pass every check join the baseline automatically; past events drop off after their date. Both sites run on the same schedule.
 
 ## FIVE Palm Jumeirah (`/five-palm`)
-Checks every card on palmjumeirah.fivehotelsandresorts.com/experience-five/ (the Events slider and the grid below it):
+Checks every card on palmjumeirah.fivehotelsandresorts.com/experience-five/ — the Events slider and **every batch of the grid**, loaded the way its SHOW MORE button does (the site's own `admin-ajax.php?action=event_listing_filter`; ~76 cards):
 
 | Check | |
 |---|---|

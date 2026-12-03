@@ -1,3 +1,4 @@
+import { BROWSER_HEADERS } from './config';
 import { descriptionProblems, hasEnded, weekdayProblems } from './dates';
 import { clean, decode } from './scrape';
 import type { EventRecord, LinkResult, Problem } from './types';
@@ -16,11 +17,18 @@ import { display, fetchPage, isoFromSlug, nameMatch, pool, toLink, tokens, type 
  * Only public pages are read — no logins, no private APIs.
  */
 export interface HubConfig {
+  /**
+   * The grid's "SHOW MORE" loads further cards from the site's own AJAX endpoint (as a visitor's browser
+   * does when they click it). Without this only the first batch would be checked.
+   */
+  showMore?: { action: string; pageSize: number };
   url: string;
   /** Generic words that don't identify an event on this page */
   stopWords: string[];
   /** Destinations whose name differs from the card on purpose (confirmed with the team) */
   intended: { card: RegExp; destination: RegExp }[];
+  /** WhatsApp messages that differ from the card on purpose (confirmed with the team) */
+  intendedWhatsApp?: { card: RegExp; message: RegExp }[];
 }
 
 export const HUBS = {
@@ -28,6 +36,9 @@ export const HUBS = {
     url: 'https://palmjumeirah.fivehotelsandresorts.com/experience-five/',
     stopWords: ['five', 'palm', 'jumeirah', 'dubai', 'the', 'at'],
     intended: [],
+    showMore: { action: 'event_listing_filter', pageSize: 6 },
+    // Confirmed intended (Dec 2026): Fashion Ladies Night's WhatsApp asks about the Club Hits & Premium Sips Ladies Night.
+    intendedWhatsApp: [{ card: /fashion\s+ladies\s+night/i, message: /club\s+hits/i }],
   },
 } satisfies Record<string, HubConfig>;
 
@@ -35,6 +46,8 @@ const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 
 const NAME_OK = 0.5;
 
 interface Card {
+  /** Has a phone button */
+  phone: boolean;
   /** Card description (grid cards) */
   description: string;
   /** All visible text of the card (date, title, description) */
@@ -76,7 +89,10 @@ const noHash = (u: string) => u.replace(/#.*$/, '');
 
 function parseCards(html: string): Card[] {
   const markup = html.replace(/<(script|style|noscript)\b[\s\S]*?<\/\1>/gi, '');
-  const main = markup.slice(Math.max(0, markup.indexOf('<main')), markup.indexOf('</main>') > 0 ? markup.indexOf('</main>') : undefined);
+  // Full pages: only the main content. SHOW MORE responses are just the cards.
+  const main = markup.includes('<main')
+    ? markup.slice(markup.indexOf('<main'), markup.indexOf('</main>') > 0 ? markup.indexOf('</main>') : undefined)
+    : markup;
   const cards: Card[] = [];
   const starts = [...main.matchAll(/<div class="card[ "]/g)].map((m) => m.index ?? 0);
   starts.forEach((start, i) => {
@@ -98,6 +114,7 @@ function parseCards(html: string): Card[] {
       title,
       dateText: clean(header),
       description: clean(/class="description"[^>]*>([\s\S]*?)<\/div>/.exec(block)?.[1] ?? ''),
+      phone: /href="tel:/.test(block),
       text: clean(block.replace(/<a\b[^>]*api\.whatsapp[^>]*>[\s\S]*?<\/a>/g, '')),
       titleUrl: decode(t[1] ?? ''),
       bookUrl: decode(book?.[1] ?? book?.[3] ?? ''),
@@ -122,6 +139,36 @@ export async function collectHub(h: HubConfig): Promise<{ events: Record<string,
   const page = await fetchPage(`${h.url}${h.url.includes('?') ? '&' : '?'}nc=${Date.now()}`);
   if (page.status !== 200) throw new Error(`${h.url} returned HTTP ${page.status}`);
   const cards = parseCards(page.body);
+  // Every further batch behind "SHOW MORE", requested exactly as the button does.
+  if (h.showMore) {
+    const nonce = /"nonce":"([a-z0-9]+)"/i.exec(page.body)?.[1];
+    const ajaxUrl = (/"ajax_url":"([^"]+)"/.exec(page.body)?.[1] ?? '').replace(/\\\//g, '/');
+    if (nonce && ajaxUrl) {
+      for (let paged = 1; paged <= 40; paged++) {
+        try {
+          const r = await fetch(ajaxUrl, {
+            method: 'POST',
+            headers: {
+              ...BROWSER_HEADERS,
+              Accept: 'application/json',
+              'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+              'X-Requested-With': 'XMLHttpRequest',
+              Referer: h.url,
+            },
+            body: new URLSearchParams({ action: h.showMore.action, paged: String(paged), pageSize: String(h.showMore.pageSize), nonce }),
+            cache: 'no-store',
+            signal: AbortSignal.timeout(25_000),
+          });
+          if (!r.ok) break;
+          const j = (await r.json()) as { data?: { html?: string; has_more_pages?: boolean } };
+          cards.push(...parseCards(j.data?.html ?? ''));
+          if (!j.data?.has_more_pages) break;
+        } catch {
+          break;
+        }
+      }
+    }
+  }
   if (!cards.length) throw new Error(`No event cards found on ${h.url} — layout changed or request blocked`);
 
   const links: Record<string, LinkResult> = { [h.url]: toLink(h.url, page) };
@@ -159,7 +206,9 @@ export async function collectHub(h: HubConfig): Promise<{ events: Record<string,
       if (label === 'Title link' && noHash(c.titleUrl) === noHash(c.bookUrl)) continue;
       const { name, alt } = destinationName(f);
       // SevenRooms experiences named only by dates ("Available from 18 November to 30 December") say nothing about the event.
-      const generic = ![...tokens(name, [...stop, 'available', 'from', 'to', 'until', 'throughout', 'daily', 'every'])].length;
+      const generic =
+        ![...tokens(name, [...stop, 'available', 'from', 'to', 'until', 'throughout', 'daily', 'every'])].filter((t) => !/^\d+(am|pm)?$/.test(t)).length ||
+        /^(events?|home|menu|offers|what'?s on)$/i.test(name.trim());
       const score = Math.max(nameMatch(want, name, stop), nameMatch(want, alt, stop), nameMatch(c.title, name, stop));
       if (name && !generic && score < NAME_OK && !intended(name) && !intended(alt)) {
         problems.push({
@@ -199,13 +248,13 @@ export async function collectHub(h: HubConfig): Promise<{ events: Record<string,
     }
     // 3. SevenRooms bookings: the SevenRooms venue (sevenrooms.com/experiences/<venue>/…) should be the card's venue.
     const cardVenue = c.title.split(/\s*\|\s*/).slice(1).pop() ?? '';
-    const venueWords = [...tokens(cardVenue, ['the'])].filter((w) => w.length >= 3);
+    const venueWords = [...tokens(c.title, ['the'])].filter((w) => w.length >= 3);
     for (const [label, f] of [
       [c.bookLabel, book],
       ['Title link', titleDest],
     ] as const) {
       const sv = /sevenrooms\.com\/experiences\/([^/]+)\//i.exec(f?.finalUrl ?? '')?.[1]?.toLowerCase();
-      if (!sv || !venueWords.length || /group/.test(sv)) continue;
+      if (!sv || !venueWords.length || /group|five/.test(sv)) continue;
       if (!venueWords.some((w) => sv.includes(w))) {
         problems.push({
           id: `sevenrooms-venue:${label}`,
@@ -216,14 +265,23 @@ export async function collectHub(h: HubConfig): Promise<{ events: Record<string,
         });
       }
     }
-    if (!c.bookUrl) problems.push({ id: 'no-book', severity: 'critical', title: 'No BOOK NOW link', message: 'The card has no booking link.' });
+    if (!c.bookUrl && !c.whatsapp && !c.phone) problems.push({ id: 'no-book', severity: 'critical', title: 'No BOOK NOW link', message: 'The card has no booking link.' });
 
     // 3. WhatsApp message is about this event
     const subject = c.whatsapp.replace(/^[\s\S]*?\b(?:about|regarding)\s+/i, '');
-    const subjectWords = [...tokens(subject, [...stop, 'hello', 'like', 'learn', 'more', 'details', 'get', 'id', 'would'])];
-    const cardWords = tokens(c.title, stop);
-    const shared = subjectWords.filter((w) => cardWords.has(w)).length;
-    if (c.whatsapp && subjectWords.length && shared / subjectWords.length < 0.6) {
+    const generic = [...stop, 'hello', 'like', 'learn', 'more', 'details', 'get', 'id', 'would', 'event', 'events', 'starting', 'night', 'nights',
+      'mondays', 'tuesdays', 'wednesdays', 'thursdays', 'fridays', 'saturdays', 'sundays', 'weekend', 'weekends', 'on', 'the', 's'];
+    const subjectWords = [...tokens(subject, generic)];
+    const cardWords = tokens(c.title.replace(/\bNYE\b/gi, "New Year's Eve"), generic);
+    const cardJoined = [...cardWords].join('');
+    let shared = 0;
+    subjectWords.forEach((w, i) => {
+      const pair = w + (subjectWords[i + 1] ?? '');
+      const prevPair = (subjectWords[i - 1] ?? '') + w;
+      if (cardWords.has(w) || (pair.length > w.length && cardJoined.includes(pair)) || cardJoined.includes(prevPair)) shared++;
+    });
+    const waIntended = (h as HubConfig).intendedWhatsApp?.some((r) => r.card.test(c.title) && r.message.test(c.whatsapp));
+    if (c.whatsapp && subjectWords.length && shared / subjectWords.length < 0.6 && !waIntended) {
       problems.push({
         id: 'whatsapp',
         severity: 'warning',
