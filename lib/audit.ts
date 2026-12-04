@@ -9,6 +9,7 @@ import { HUBS, collectHub, isHub } from './hub';
 import { VENUES, collectVenue } from './venue';
 import { PAGE_VENUES, collectPages, isPagesVenue } from './pages';
 import { getSchedule } from './schedule';
+import { seoProblems } from './seo';
 import { collectEvents } from './scrape';
 import { SITES, type SiteConfig } from './sites';
 import { within } from './timeout';
@@ -57,7 +58,20 @@ async function pushRun(site: SiteConfig, run: RunRecord) {
   await setJSON(key(site, 'runs'), runs.slice(0, RUN_HISTORY));
 }
 
+/** Every site's own event pages also get the SEO / social-share checks (Across sites has its own). */
 async function collect(site: SiteConfig): Promise<{ events: Record<string, EventRecord>; links: Record<string, LinkResult> }> {
+  const got = await collectSite(site);
+  if (site.id === 'cross') return got;
+  for (const e of Object.values(got.events)) {
+    if (e.transient) continue;
+    const have = new Set((e.problems ?? []).map((p) => p.id));
+    const seo = seoProblems(e).filter((p) => !have.has(p.id));
+    if (seo.length) e.problems = [...(e.problems ?? []), ...seo];
+  }
+  return got;
+}
+
+async function collectSite(site: SiteConfig): Promise<{ events: Record<string, EventRecord>; links: Record<string, LinkResult> }> {
   if (site.id === 'cross') return collectCross();
   if (isHub(site.id)) return collectHub(HUBS[site.id]);
   if (isPagesVenue(site.id)) return collectPages(PAGE_VENUES[site.id]);

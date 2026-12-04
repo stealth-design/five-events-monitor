@@ -315,14 +315,6 @@ export async function collectPages(v: PagesVenue): Promise<{ events: Record<stri
         })),
       );
       problems.push(...descriptionProblems(description, iso, { required: true }).filter((x) => !x.id.startsWith('weekday:')));
-      if (description && !meta.metaDescription) {
-        problems.push({
-          id: 'no-meta-description',
-          severity: 'warning',
-          title: 'No SEO meta description',
-          message: 'The page has no meta description, so Google results and link previews make up their own snippet.',
-        });
-      }
     }
 
     // The event's own booking (sevn.ly → SevenRooms experience)

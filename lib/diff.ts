@@ -19,6 +19,21 @@ const FIELDS: { key: keyof EventRecord; label: string; fmt?: (v: unknown) => str
   { key: 'checkout', label: 'Checkout event', fmt: (v) => String(v ?? '') },
 ];
 
+/** Image addresses differ in size / crop parameters between visits: compare the image itself. */
+const imageId = (v: unknown) => String(v ?? '').replace(/[?#].*$/, '').replace(/\/v1\/.*$/, '');
+const text = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim();
+/** What the audit reads from each event page, beyond the card fields above. */
+const DETAIL_FIELDS: { key: keyof NonNullable<EventRecord['details']>; label: string; fmt: (v: unknown) => string }[] = [
+  { key: 'description', label: 'Description', fmt: text },
+  { key: 'time', label: 'Start time', fmt: text },
+  { key: 'prices', label: 'Prices (AED)', fmt: (v) => ((v as number[] | undefined) ?? []).join(' / ') },
+  { key: 'seoTitle', label: 'SEO title', fmt: text },
+  { key: 'metaDescription', label: 'SEO meta description', fmt: text },
+  { key: 'ogTitle', label: 'Social-share title', fmt: text },
+  { key: 'ogDescription', label: 'Social-share description', fmt: text },
+  { key: 'ogImage', label: 'Social-share image', fmt: imageId },
+];
+
 const show = (v: string) => (v ? `“${v.length > 140 ? v.slice(0, 140) + '…' : v}”` : '(empty)');
 
 /**
@@ -108,6 +123,27 @@ export function diffSnapshots(
             url: e.url,
           });
         }
+      }
+    }
+    // Page details (description, time, prices, SEO and share tags). Only fields both audits read are compared,
+    // so a check added later doesn't report everything as changed once; card fields above aren't repeated.
+    if (e.onHomepage && !e.crossSites && prev.details && e.details) {
+      for (const f of DETAIL_FIELDS) {
+        if (!(f.key in prev.details) || !(f.key in e.details)) continue;
+        if (f.key === 'description' && (text(prev.description) === text(prev.details.description) || text(e.description) === text(e.details.description))) continue;
+        if (f.key === 'prices' && (prev.price || e.price)) continue;
+        const a = f.fmt(prev.details[f.key]);
+        const b = f.fmt(e.details[f.key]);
+        if (a === b) continue;
+        fieldChanged = true;
+        changes.push({
+          type: 'field_changed',
+          severity: 'info',
+          eventKey: key,
+          title: `${f.label} changed: ${eventName(e)}`,
+          detail: `${show(a)} → ${show(b)}`,
+          url: e.details.pageUrl ?? e.url,
+        });
       }
     }
     if (wpEdits && !fieldChanged && prev.modified && e.modified && prev.modified !== e.modified) {

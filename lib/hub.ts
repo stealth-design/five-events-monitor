@@ -197,9 +197,18 @@ export async function collectHub(h: HubConfig): Promise<{ events: Record<string,
   const now = new Date();
   const events: Record<string, EventRecord> = {};
 
+  // The same event can be on the page twice: the slider at the top (no description) and the grid below
+  // (with one). Keep one card per event, with the description wherever it was, so it gets checked.
+  const byKey = new Map<string, Card>();
   for (const c of cards) {
+    const k = slugify(c.title);
+    const had = byKey.get(k);
+    if (!had) byKey.set(k, c);
+    else if (!had.description && c.description) byKey.set(k, { ...had, description: c.description, text: `${had.text} ${c.description}` });
+  }
+
+  for (const c of byKey.values()) {
     const key = slugify(c.title);
-    if (events[key]) continue;
     const problems: Problem[] = [];
     const want = core(c.title);
     {
