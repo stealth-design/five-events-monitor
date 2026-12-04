@@ -133,16 +133,88 @@ function ChangeList({
   );
 }
 
-function EventRow({ e, link, issue }: { e: EventRecord; link?: LinkResult; issue: boolean }) {
+/** What a row knows about its checks: open issues (this audit vs. the baseline) and failed checks accepted. */
+interface RowIssues {
+  devs: Change[];
+  accepted: Set<string>;
+}
+const NO_ISSUES: RowIssues = { devs: [], accepted: new Set() };
+/** Failed checks still to deal with: the ones not accepted into the baseline. */
+const openProblems = (e: EventRecord, r: RowIssues) => (e.problems ?? []).filter((p) => !r.accepted.has(p.id));
+
+function ExpandBtn({ open, onClick }: { open: boolean; onClick: () => void }) {
   return (
+    <button className="expand-btn" onClick={onClick} aria-expanded={open} aria-label={open ? 'Hide checks' : 'Show checks'} title={open ? 'Hide checks' : 'Show checks'}>
+      <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden>
+        <path d="M3 1.5 6.5 5 3 8.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+      </svg>
+    </button>
+  );
+}
+
+/** Everything checked on one event: open issues with their full description, then accepted ones, or "No issues". */
+function IssueList({ e, r }: { e: EventRecord; r: RowIssues }) {
+  const accepted = (e.problems ?? []).filter((p) => r.accepted.has(p.id));
+  if (!r.devs.length && !accepted.length) return <p className="issues-none">✓ No issues</p>;
+  return (
+    <ul className="issues">
+      {r.devs.map((c, i) => (
+        <li key={`d${i}`}>
+          <span className={`badge badge-${c.severity}`}>{TYPE_LABEL[c.type]}</span>
+          <div>
+            <b>{c.title}</b>
+            <ChangeDetail detail={c.detail} />
+            {c.url && (
+              <a href={c.url} target="_blank" rel="noreferrer">
+                {c.url.replace(/^https?:\/\//, '')}
+              </a>
+            )}
+          </div>
+        </li>
+      ))}
+      {accepted.map((p) => (
+        <li key={p.id} className="issue-accepted">
+          <span className="badge badge-accepted">✓ Accepted</span>
+          <div>
+            <b>{p.title}</b>
+            <p>{p.message}</p>
+            {p.url && (
+              <a href={p.url} target="_blank" rel="noreferrer">
+                {p.url.replace(/^https?:\/\//, '')}
+              </a>
+            )}
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function IssueRow({ e, r, colSpan }: { e: EventRecord; r: RowIssues; colSpan: number }) {
+  return (
+    <tr className="cross-detail">
+      <td colSpan={colSpan}>
+        <IssueList e={e} r={r} />
+      </td>
+    </tr>
+  );
+}
+
+function EventRow({ e, link, issue, r = NO_ISSUES }: { e: EventRecord; link?: LinkResult; issue: boolean; r?: RowIssues }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
     <tr className={issue ? 'row-issue' : ''}>
       <td>
         <StatusFlag link={link} />
       </td>
       <td>
-        <a href={e.url} target="_blank" rel="noreferrer" className="ev-name">
-          {e.title}
-        </a>
+        <div className="ev-title">
+          <ExpandBtn open={open} onClick={() => setOpen(!open)} />
+          <a href={e.url} target="_blank" rel="noreferrer" className="ev-name">
+            {e.title}
+          </a>
+        </div>
         <div className="ev-sub">
           {e.venue && <span>{e.venue}</span>}
           {issue && <span className="tag tag-bad">Issue</span>}
@@ -155,6 +227,8 @@ function EventRow({ e, link, issue }: { e: EventRecord; link?: LinkResult; issue
       <td className="nowrap">{e.date || '—'}</td>
       <td className="num nowrap">{e.price.replace(/^From\s*/i, '') || '—'}</td>
     </tr>
+    {open && <IssueRow e={e} r={r} colSpan={6} />}
+    </>
   );
 }
 
@@ -182,7 +256,7 @@ const FIELDS: { label: string; pick: (d: NonNullable<EventRecord['crossSites']>[
 const squash = (v?: string) => (v ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 
 /** Across sites: one shared event, expandable into a field-by-field comparison. */
-function CrossRow({ e, issue }: { e: EventRecord; issue: boolean }) {
+function CrossRow({ e, issue, r = NO_ISSUES }: { e: EventRecord; issue: boolean; r?: RowIssues }) {
   const [open, setOpen] = useState(false);
   const sites = e.crossSites ?? [];
   return (
@@ -196,12 +270,12 @@ function CrossRow({ e, issue }: { e: EventRecord; issue: boolean }) {
         <td>
           <span className="ev-name">{e.title}</span>
           <div className="ev-sub">
-            {(e.problems ?? []).map((p) => (
+            {openProblems(e, r).map((p) => (
               <span key={p.id} className={`tag ${p.severity === 'critical' ? 'tag-bad' : 'tag-warn'}`} title={p.message}>
                 {p.title}
               </span>
             ))}
-            {!(e.problems ?? []).length && <span className="tag tag-ok">Consistent</span>}
+            {!openProblems(e, r).length && <span className="tag tag-ok">Consistent</span>}
           </div>
         </td>
         <td className="nowrap">{e.date || '—'}</td>
@@ -210,6 +284,7 @@ function CrossRow({ e, issue }: { e: EventRecord; issue: boolean }) {
       {open && (
         <tr className="cross-detail">
           <td colSpan={4}>
+            <IssueList e={e} r={r} />
             <div className="table-wrap">
               <table className="cmp-table">
                 <thead>
@@ -262,20 +337,25 @@ function CrossRow({ e, issue }: { e: EventRecord; issue: boolean }) {
   );
 }
 
-function PenthouseRow({ e, link, issue }: { e: EventRecord; link?: LinkResult; issue: boolean }) {
+function PenthouseRow({ e, link, issue, r = NO_ISSUES }: { e: EventRecord; link?: LinkResult; issue: boolean; r?: RowIssues }) {
   const [checkoutName, checkoutDate, code] = (e.checkout ?? '').split(' · ');
+  const [open, setOpen] = useState(false);
   return (
+    <>
     <tr className={issue ? 'row-issue' : ''}>
       <td>
         <StatusFlag link={link} />
       </td>
       <td>
-        <a href={e.url} target="_blank" rel="noreferrer" className="ev-name">
-          {e.title}
-        </a>
+        <div className="ev-title">
+          <ExpandBtn open={open} onClick={() => setOpen(!open)} />
+          <a href={e.url} target="_blank" rel="noreferrer" className="ev-name">
+            {e.title}
+          </a>
+        </div>
         <div className="ev-sub">
-          {issue && <span className="tag tag-bad">Issue</span>}
-          {(e.problems ?? []).map((p) => (
+          {issue && !openProblems(e, r).length && <span className="tag tag-bad">Issue</span>}
+          {openProblems(e, r).map((p) => (
             <span key={p.id} className={`tag ${p.severity === 'critical' ? 'tag-bad' : 'tag-warn'}`} title={p.message}>
               {p.title}
             </span>
@@ -296,6 +376,8 @@ function PenthouseRow({ e, link, issue }: { e: EventRecord; link?: LinkResult; i
       </td>
       <td className="ev-sub-cell">{(e.bookings ?? []).join(' · ') || '—'}</td>
     </tr>
+    {open && <IssueRow e={e} r={r} colSpan={5} />}
+    </>
   );
 }
 
@@ -635,6 +717,14 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
   const events = useMemo(() => Object.values(state.latest?.events ?? {}), [state.latest]);
   const links = useMemo(() => state.latest?.links ?? {}, [state.latest]);
   const issueKeys = useMemo(() => new Set(state.deviations.map((d) => d.eventKey).filter(Boolean)), [state.deviations]);
+  // Per event: its open issues, and the failed checks already accepted (the ones in the baseline).
+  const rowIssues = useMemo(() => {
+    const m = new Map<string, RowIssues>();
+    const get = (k: string) => m.get(k) ?? (m.set(k, { devs: [], accepted: new Set() }), m.get(k)!);
+    for (const d of state.deviations) if (d.eventKey) get(d.eventKey).devs.push(d);
+    for (const [k, e] of Object.entries(state.baseline?.events ?? {})) for (const p of e.problems ?? []) get(k).accepted.add(p.id);
+    return m;
+  }, [state.deviations, state.baseline]);
   const allBroken = Object.values(links).filter((l) => l.status === 'broken' || l.status === 'error');
   // Broken links already accepted into the baseline are "known": still broken, but not open issues.
   const baseLinks = state.baseline?.links ?? {};
@@ -1044,11 +1134,11 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
                 <tbody>
                   {rows.map((e) =>
                     state.siteId === 'cross' ? (
-                      <CrossRow key={e.key} e={e} issue={issueKeys.has(e.key)} />
+                      <CrossRow key={e.key} e={e} issue={issueKeys.has(e.key)} r={rowIssues.get(e.key)} />
                     ) : isPenthouse ? (
-                      <PenthouseRow key={e.key} e={e} link={links[e.url]} issue={issueKeys.has(e.key)} />
+                      <PenthouseRow key={e.key} e={e} link={links[e.url]} issue={issueKeys.has(e.key)} r={rowIssues.get(e.key)} />
                     ) : (
-                      <EventRow key={e.key} e={e} link={links[e.url]} issue={issueKeys.has(e.key)} />
+                      <EventRow key={e.key} e={e} link={links[e.url]} issue={issueKeys.has(e.key)} r={rowIssues.get(e.key)} />
                     ),
                   )}
                 </tbody>

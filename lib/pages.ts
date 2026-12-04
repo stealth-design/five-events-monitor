@@ -159,6 +159,27 @@ async function cssHiddenClasses(html: string, base: string): Promise<string[]> {
   return [...hidden].filter((c) => !shown.has(c));
 }
 
+/**
+ * Wix pages a signed-out visitor can't open (members-only or password pages): Wix lists every page's address
+ * with its id, and the ids anyone can open in "publicPageIds". The server sends such a page with its title but
+ * no content, and visitors get a sign-up box instead, so it isn't a public event even when the page code links to it.
+ */
+function wixPrivatePaths(html: string): Set<string> {
+  const out = new Set<string>();
+  const list = /"publicPageIds":(\[[^\]]*\])/.exec(html)?.[1];
+  if (!list) return out;
+  let pub: Set<string>;
+  try {
+    pub = new Set(JSON.parse(list) as string[]);
+  } catch {
+    return out;
+  }
+  for (const m of html.matchAll(/"pageId":"([^"]+)","title":"(?:[^"\\]|\\.)*","pageUriSEO":"([^"]+)"/g)) {
+    if (!pub.has(m[1])) out.add(`/${m[2]}`);
+  }
+  return out;
+}
+
 function anchors(html: string, base: string, hidden: string[] = []): { label: string; url: string }[] {
   const out: { label: string; url: string }[] = [];
   for (const m of visible(html, hidden).matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
@@ -204,6 +225,11 @@ export async function collectPages(v: PagesVenue): Promise<{ events: Record<stri
         .map((u) => `${u.origin}${u.pathname}`),
     ),
   ];
+  // Members-only pages (e.g. Mansion's old SONDELA, still in a menu the site keeps hidden): not public events,
+  // and not checked as links either.
+  const privatePaths = wixPrivatePaths(listing.body);
+  const locked = urls.filter((u) => privatePaths.has(path(new URL(u))));
+  urls.splice(0, urls.length, ...urls.filter((u) => !locked.includes(u)));
   if (!urls.length) throw new Error(`No events found on ${v.listing} — layout changed or request blocked`);
 
   const links: Record<string, LinkResult> = { [v.listing]: toLink(v.listing, listing) };
@@ -360,7 +386,7 @@ export async function collectPages(v: PagesVenue): Promise<{ events: Record<stri
         const x = f && /sevenrooms\.com\/experiences\//i.test(f.finalUrl) ? sevenRoomsExperience(f) : undefined;
         return x ? `SevenRooms · ${x.venue} · ${x.name || x.fromUrl}` : own.url;
       })() : '',
-      otherLinks: [...p.shownLinks].filter((u) => u !== p.url && !SKIP_LINK.test(u) && !destinations.has(u)),
+      otherLinks: [...p.shownLinks].filter((u) => u !== p.url && !SKIP_LINK.test(u) && !destinations.has(u) && !locked.includes(u)),
       problems: problems.filter((x, i) => problems.findIndex((y) => y.id === x.id) === i),
       details: {
         name,
@@ -378,7 +404,7 @@ export async function collectPages(v: PagesVenue): Promise<{ events: Record<stri
   // Every other link on the event pages and the listing (menus, footers…), checked once each.
   const other = new Set<string>();
   for (const e of Object.values(events)) for (const u of e.otherLinks ?? []) if (!links[u]) other.add(u);
-  for (const a of anchors(listing.body, listing.finalUrl, cssHidden)) if (!links[a.url] && !SKIP_LINK.test(a.url) && !urls.includes(a.url)) other.add(a.url);
+  for (const a of anchors(listing.body, listing.finalUrl, cssHidden)) if (!links[a.url] && !SKIP_LINK.test(a.url) && !urls.includes(a.url) && !locked.includes(a.url)) other.add(a.url);
   Object.assign(links, await checkLinks([...other]));
   return { events, links };
 }

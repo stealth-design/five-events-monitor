@@ -321,3 +321,26 @@ fieldset.field:disabled { opacity: 0.45; }
 .cmp-p-done .cmp-p-icon { color: var(--good); }
 .cmp-p-failed .cmp-p-icon { color: var(--bad); }
 .cmp-result { background: var(--good-soft); padding: 10px 12px; margin: 0 0 4px; }
+
+/* ---------- per-event checks (expand arrow on each event) ---------- */
+.ev-title { display: flex; align-items: flex-start; gap: 6px; }
+.expand-btn {
+  flex: none; width: 22px; height: 22px; margin-top: -1px; padding: 0; border: 1px solid var(--line); background: var(--white);
+  color: var(--ink); cursor: pointer; display: inline-grid; place-items: center;
+}
+.expand-btn svg { transition: transform 0.15s ease; }
+.expand-btn[aria-expanded='true'] svg { transform: rotate(90deg); }
+.expand-btn:hover { border-color: var(--ink); }
+.expand-btn[aria-expanded='true'] { background: var(--ink); border-color: var(--ink); color: var(--white); }
+.expand-btn:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+.issues { list-style: none; margin: 0; padding: 0; }
+.issues li { display: flex; gap: 14px; padding: 10px 0; border-top: 1px solid var(--line); }
+.issues li:first-child { border-top: 0; padding-top: 0; }
+.issues li > div { min-width: 0; flex: 1; }
+.issues li .badge { flex: none; align-self: flex-start; }
+.issues li a { font-size: 12.5px; color: var(--ink); overflow-wrap: anywhere; }
+.issue-accepted b { color: var(--muted); }
+.badge-accepted { background: var(--good-soft); color: var(--good); }
+.issues-none { margin: 0; color: var(--good); font-weight: 600; }
+.cross-detail > td > .issues, .cross-detail > td > .issues-none { margin-bottom: 14px; }
+.issues p { margin: 2px 0 0; color: var(--muted); font-size: 13.5px; overflow-wrap: anywhere; }
