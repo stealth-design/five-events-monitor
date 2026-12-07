@@ -60,6 +60,16 @@ Checks every card on palmjumeirah.fivehotelsandresorts.com/experience-five/ — 
 | **WhatsApp message** | Must be about this card (generic "about Bohemia" is fine) |
 | **Past events still listed** | Card date (or range end) has passed |
 
+## Exact wording (every site)
+
+Two kinds of name check run everywhere: a tolerant **"same event?"** check (critical — a card or button that opens a different event) and an **exact-wording** check (warning — `lib/wording.ts`). "New Year’s" vs "New Year’s Eve" is a different night, so wording must match word for word between:
+
+- a card and the page it opens (festive, hotel and venue events pages — including menu links to an event);
+- an event page and its checkout / VIP / SevenRooms booking name;
+- the same event on different sites (Across sites), and card vs page descriptions.
+
+Ignored: case, accents, punctuation and separators, venue / brand names wherever they sit, the order of “|” parts, and the date / time a booking system appends (“| 12 DECEMBER FROM 10PM” — dates and times are checked on their own). Booking systems may show fewer parts (“MASH-UP FRIDAYS” for “Mash Up Fridays | Throwback Night Dubai”), but every part they show must match.
+
 ## Content checks (every site)
 | | |
 |---|---|

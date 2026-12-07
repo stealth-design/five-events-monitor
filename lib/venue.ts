@@ -4,6 +4,7 @@ import { checkLinks } from './links';
 import { within } from './timeout';
 import { pageMeta, startTime } from './details';
 import { clean, decode } from './scrape';
+import { sameWording, wordingIn } from './wording';
 import type { EventRecord, LinkResult, LinkStatus, Problem } from './types';
 
 /**
@@ -405,6 +406,8 @@ export async function collectVenue(v: VenueConfig): Promise<{ events: Record<str
     if (card) {
       if (nameMatch(h1, card, stop) < NAME_OK) {
         problems.push({ id: 'listing-name', severity: 'critical', title: 'Listing card shows a different event', message: `Events page card: “${card.slice(0, 120)}” → page “${h1}”.` });
+      } else if (!wordingIn(h1, card)) {
+        problems.push({ id: 'listing-wording', severity: 'warning', title: 'Listing card name differs from the event page', message: `Events page card: “${card.slice(0, 120)}” — page “${h1}”.` });
       }
       problems.push(...shownDateProblem('listing card', card, refIso, 'listing'));
     }
@@ -438,6 +441,13 @@ export async function collectVenue(v: VenueConfig): Promise<{ events: Record<str
           severity: 'critical',
           title: 'BUY NOW opens a different event',
           message: `Page “${h1}” checks out “${ev.name}” (${display(feedIso)}, ${checkoutRef(ev)}).`,
+        });
+      } else if (!sameWording(h1, ev.name, [], { partOf: true })) {
+        problems.push({
+          id: 'checkout-wording',
+          severity: 'warning',
+          title: 'Checkout name differs from the event page',
+          message: `Page “${h1}” — checkout “${ev.name}” (${checkoutRef(ev)}).`,
         });
       }
     }
@@ -480,6 +490,8 @@ export async function collectVenue(v: VenueConfig): Promise<{ events: Record<str
           });
         } else if (vipName && nameMatch(h1, vipName, stop) < NAME_OK) {
           problems.push({ id: 'vip-name', severity: 'critical', title: 'BOOK VIP opens a different event', message: `Page “${h1}” → VIP booking “${vipName}”.`, url: b.url });
+        } else if (vipName && !sameWording(h1, vipName, [], { partOf: true })) {
+          problems.push({ id: 'vip-wording', severity: 'warning', title: 'VIP booking name differs from the event page', message: `Page “${h1}” — VIP booking “${vipName}”.`, url: b.url });
         }
       } else if (/sevn\.ly|sevenrooms\.com/.test(b.url)) {
         const res = external.get(b.url);
@@ -496,6 +508,14 @@ export async function collectVenue(v: VenueConfig): Promise<{ events: Record<str
             severity: 'warning',
             title: `“${b.label}” books a different experience`,
             message: `Page “${h1}” → SevenRooms “${fromUrl || title}”${title && fromUrl ? ` (${title})` : ''}.`,
+            url: res.finalUrl,
+          });
+        } else if (res?.status === 200 && title && !intended && !sameWording(h1, title, [], { partOf: true })) {
+          problems.push({
+            id: `booking-wording:${b.url}`,
+            severity: 'warning',
+            title: `“${b.label}” booking name differs from the event page`,
+            message: `Page “${h1}” — SevenRooms “${title}”.`,
             url: res.finalUrl,
           });
         }

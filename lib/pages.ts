@@ -2,6 +2,7 @@ import { descriptionProblems, findDateMentions, weekdayProblems } from './dates'
 import { pageMeta, startTime } from './details';
 import { checkLinks } from './links';
 import { clean, decode } from './scrape';
+import { sameWording, wordingIn } from './wording';
 import type { EventRecord, LinkResult, Problem } from './types';
 import { display, fetchPage, nameMatch, pool, stripHidden, toLink, type Fetched } from './venue';
 
@@ -25,6 +26,8 @@ export interface PagesVenue {
   sevenrooms: string[];
   /** Page-title endings / beginnings that are just the site's name */
   titleNoise?: RegExp[];
+  /** Listing cards are images with no text to read the name from (BLING's homepage) */
+  imageCards?: boolean;
 }
 
 const path = (u: URL) => u.pathname.replace(/\/+$/, '');
@@ -72,6 +75,7 @@ export const PAGE_VENUES = {
     isEvent: (u) => /^\/[^/]+$/.test(path(u)) && notIn('/about', '/contact-us', '/blog', '/bling', '/events', '/privacy-policy', '/cookie-policy', '/terms-and-conditions')(u),
     stopWords: ['bling', 'nightclub'],
     sevenrooms: ['bling'],
+    imageCards: true,
   },
   maidenshanghai: {
     listing: 'https://maiden-shanghai.com/dubai/events/',
@@ -98,6 +102,8 @@ export const PAGE_VENUES = {
 export type PagesVenueId = keyof typeof PAGE_VENUES;
 export const isPagesVenue = (id: string): id is PagesVenueId => id in PAGE_VENUES;
 
+/** Button-only card links ("Learn more") say nothing about the event's name. */
+const CTA = /^(learn more|read more|find out more|more( info)?|view( event| more| details)?|discover( more)?|(event )?details|explore|book( now| a table)?|reserve|see more|›|»|→)\W*$/i;
 const SKIP_LINK = /instagram|facebook|tiktok|youtube|linkedin|spotify|whatsapp|wa\.me|tripadvisor|twitter\.com|\bx\.com|pinterest|google\.com\/maps|goo\.gl|g\.co\/|behance|qodeinteractive/i;
 const visible = (html: string, hidden: string[] = []) => stripHidden(html.replace(/<(script|style|noscript|svg)\b[\s\S]*?<\/\1>/gi, ''), hidden);
 
@@ -233,6 +239,32 @@ export async function collectPages(v: PagesVenue): Promise<{ events: Record<stri
   if (!urls.length) throw new Error(`No events found on ${v.listing} — layout changed or request blocked`);
 
   const links: Record<string, LinkResult> = { [v.listing]: toLink(v.listing, listing) };
+  // Text of the events page's cards, per event page (a card is the link, or the links, to that page).
+  // Links to each event page on the events page: labelled ones (a card's title, a menu item) must carry the
+  // event's name; image / "More" buttons are judged by the card text around them.
+  const cards = new Map<string, { labelled: string[]; around: string[] }>();
+  const listingMarkup = visible(listing.body, cssHidden);
+  const textOf = (html: string) => clean(html.replace(/^[^<]*>/, '').replace(/<[^>]*$/, '').replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+  for (const m of listingMarkup.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
+    const href = decode(/href="([^"]*)"/i.exec(m[1])?.[1] ?? '').split('#')[0].trim();
+    if (!href) continue;
+    let u: URL;
+    try {
+      u = new URL(href, listing.finalUrl);
+    } catch {
+      continue;
+    }
+    const k = `${u.origin}${u.pathname}`;
+    const c = cards.get(k) ?? { labelled: [], around: [] };
+    const t = clean(m[2]).replace(/\s+/g, ' ').trim();
+    if (t && !CTA.test(t)) c.labelled.push(t);
+    else {
+      const at = m.index ?? 0;
+      const end = at + m[0].length;
+      c.around.push(`${textOf(listingMarkup.slice(Math.max(0, at - 2500), at)).slice(-400)} ${textOf(listingMarkup.slice(end, end + 2500)).slice(0, 400)}`);
+    }
+    cards.set(k, c);
+  }
   const pages = await pool(urls, async (url) => ({ url, res: await fetchPage(url) }));
 
   // Booking links (anything that isn't this site) on each page, fetched once each.
@@ -341,6 +373,14 @@ export async function collectPages(v: PagesVenue): Promise<{ events: Record<stri
           message: `Page “${name}” → SevenRooms “${x.name || x.fromUrl}” (the experience guests see doesn’t name this event).`,
           url: f.finalUrl,
         });
+      } else if (x.name && !sameWording(name, x.name, [], { partOf: true })) {
+        problems.push({
+          id: `booking-wording:${b.url}`,
+          severity: 'warning',
+          title: `“${label}” booking name differs from the event page`,
+          message: `Page “${name}” — SevenRooms “${x.name}”.`,
+          url: f.finalUrl,
+        });
       }
       if (x.iso && iso && x.iso !== iso) {
         problems.push({
@@ -349,6 +389,27 @@ export async function collectPages(v: PagesVenue): Promise<{ events: Record<stri
           title: `“${label}” books a different date`,
           message: `The page is for ${display(iso)}, but the SevenRooms experience is “${x.name}”.`,
           url: f.finalUrl,
+        });
+      }
+    }
+
+    // The events page's card for this event should carry the same name, word for word.
+    const card = cards.get(p.url);
+    if (p.res.status === 200 && card) {
+      const wrong = [...new Set(card.labelled.filter((t) => t.length > 2 && !wordingIn(name, t)))];
+      if (wrong.length) {
+        problems.push({
+          id: 'listing-wording',
+          severity: 'warning',
+          title: 'A link on the events page names it differently',
+          message: `${wrong.map((t) => `“${t.slice(0, 140)}”`).join(', ')} — but the page it opens is “${name}”.`,
+        });
+      } else if (!v.imageCards && !card.labelled.length && card.around.length && !card.around.some((t) => wordingIn(name, t))) {
+        problems.push({
+          id: 'listing-wording',
+          severity: 'warning',
+          title: 'Events page card name differs from the event page',
+          message: `Events page card: “${card.around[0].slice(0, 160)}” — page “${name}”.`,
         });
       }
     }

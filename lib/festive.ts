@@ -4,8 +4,9 @@ import { pageMeta, startTime } from './details';
 import { destinationName } from './hub';
 import { checkLinks, isBad } from './links';
 import { clean } from './scrape';
+import { sameCopy, sameWording } from './wording';
 import type { EventRecord, LinkResult, Problem } from './types';
-import { fetchPage, isoFromSlug, nameMatch, pool, stripHidden, toLink, tokens, type Fetched } from './venue';
+import { fetchPage, isoFromSlug, nameMatch, pool, stripHidden, toLink, type Fetched } from './venue';
 
 /**
  * Festive site: each homepage card is compared with the page it opens.
@@ -55,6 +56,7 @@ function parseFestivePage(html: string, url: string): FestivePage {
 
 const own = (u: string) => u.startsWith(SITE);
 
+
 /** Adds failed checks to each festive event and returns the links it checked. */
 export async function auditFestivePages(events: Record<string, EventRecord>): Promise<Record<string, LinkResult>> {
   const links: Record<string, LinkResult> = {};
@@ -80,6 +82,9 @@ export async function auditFestivePages(events: Record<string, EventRecord>): Pr
 
       if (p.title && nameMatch(cardName, p.title, STOP) < 0.5) {
         problems.push({ id: 'page-name', severity: 'critical', title: 'Event page shows a different event', message: `Homepage card “${cardName}” → event page “${p.title}”.`, url: pageUrl });
+      } else if (p.title && !sameWording(cardName, p.title, [e.venue])) {
+        // Same event, but the wording differs ("New Year’s at Goose Island" vs "New Year’s Eve at Goose Island").
+        problems.push({ id: 'page-title-wording', severity: 'warning', title: 'Card title differs from the event page', message: `Homepage card “${e.title}” — event page “${p.title}”.`, url: pageUrl });
       }
       // Card date badge ("THURS 31") vs the page's date ("31st December, 8PM")
       if (cardDay && /^\d{1,2}$/.test(cardDay) && mentions.length) {
@@ -113,10 +118,8 @@ export async function auditFestivePages(events: Record<string, EventRecord>): Pr
       }
       // Card description should be taken from the page's description
       if (e.description && p.description) {
-        const cardWords = [...tokens(e.description, STOP)];
-        const pageWords = tokens(p.description, STOP);
-        const share = cardWords.length ? cardWords.filter((w) => pageWords.has(w)).length / cardWords.length : 1;
-        if (share < 0.6) {
+        // Word for word: the card's text should be the page's description (or a shortened excerpt of it).
+        if (!sameCopy(e.description, p.description)) {
           problems.push({
             id: 'card-description',
             severity: 'warning',
@@ -147,6 +150,8 @@ export async function auditFestivePages(events: Record<string, EventRecord>): Pr
       const { name, alt } = destinationName(f);
       if (name && Math.max(nameMatch(cardName, name, STOP), nameMatch(cardName, alt, STOP), nameMatch(e.title, name, STOP)) < 0.5) {
         problems.push({ id: `dest-name:${u}`, severity: 'critical', title: 'Card opens a different event', message: `Card “${cardName}” → “${name}” (${new URL(f.finalUrl).hostname}).`, url: f.finalUrl });
+      } else if (name && !sameWording(cardName, name, [e.venue]) && !sameWording(cardName, alt, [e.venue])) {
+        problems.push({ id: `dest-wording:${u}`, severity: 'warning', title: 'Card name differs from the page it opens', message: `Card “${cardName}” — ${new URL(f.finalUrl).hostname}: “${name}”.`, url: f.finalUrl });
       }
       const destIso = isoFromSlug(u.replace(/[?#].*$/, '').replace(/\/+$/, '').split('/').pop() ?? '');
       if (destIso && cardDay && Number(destIso.slice(8, 10)) !== Number(cardDay)) {

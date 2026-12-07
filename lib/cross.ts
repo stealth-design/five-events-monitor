@@ -3,6 +3,7 @@ import { isHub } from './hub';
 import { SITES } from './sites';
 import { display } from './venue';
 import { getJSON } from './store';
+import { sameWording } from './wording';
 import type { EventRecord, LinkResult, Problem, SiteDetails, SiteId, Snapshot } from './types';
 
 /**
@@ -99,6 +100,8 @@ interface Entry extends SiteDetails {
   siteName: string;
   key: string;
   urls: string[];
+  /** The listing's own title, without the venue prefix festive adds ("GOOSE ISLAND TAP HOUSE JVC …") */
+  cardTitle?: string;
 }
 
 export async function collectCross(): Promise<{ events: Record<string, EventRecord>; links: Record<string, LinkResult> }> {
@@ -120,6 +123,7 @@ export async function collectCross(): Promise<{ events: Record<string, EventReco
         site: s.id,
         siteName: s.name,
         key: e.key,
+        cardTitle: e.title,
         urls: [...urls].filter((u) => u && !GENERIC_URL.test(u) && !u.startsWith(normUrl(SITE))),
       });
     }
@@ -153,7 +157,8 @@ export async function collectCross(): Promise<{ events: Record<string, EventReco
     if (a.site !== 'festive') return;
     entries.forEach((b, k) => {
       if (!isHub(b.site) || !a.iso || a.iso !== b.iso) return;
-      const score = sameName(a.name, b.name);
+      // The venue prefix festive puts before the title shouldn't count against a match.
+      const score = Math.max(sameName(a.name, b.name), sameName(a.cardTitle ?? '', b.name));
       if (score >= 0.7) candidates.push({ score, a: i, b: k });
     });
   });
@@ -188,7 +193,7 @@ export async function collectCross(): Promise<{ events: Record<string, EventReco
       return vals.some((v) => !same(v, vals[0]));
     };
 
-    if (differs((e) => e.name, (a, b) => sameName(a, b) >= 0.8 || sameWords(a, b) || norm(a).includes(norm(b)) || norm(b).includes(norm(a)))) {
+    if (differs((e) => e.name, (a, b) => sameWording(a, b))) {
       problems.push({ id: 'name', severity: 'warning', title: 'Event name differs between sites', message: list((e) => e.name) });
     }
     if (differs((e) => e.iso, (a, b) => a === b)) {
@@ -227,10 +232,10 @@ export async function collectCross(): Promise<{ events: Record<string, EventReco
     if (differs((e) => e.metaDescription, sameCopy)) {
       problems.push({ id: 'meta-description', severity: 'warning', title: 'SEO meta description differs between sites', message: copyDiff((e) => e.metaDescription) });
     }
-    if (differs((e) => stripSuffix(e.seoTitle) || undefined, (a, b) => norm(a) === norm(b) || sameWords(a, b))) {
+    if (differs((e) => stripSuffix(e.seoTitle) || undefined, (a, b) => norm(a) === norm(b) || sameWording(a, b))) {
       problems.push({ id: 'seo-title', severity: 'warning', title: 'SEO title differs between sites', message: list((e) => stripSuffix(e.seoTitle) || undefined) });
     }
-    if (differs((e) => stripSuffix(e.ogTitle) || undefined, (a, b) => norm(a) === norm(b) || sameWords(a, b))) {
+    if (differs((e) => stripSuffix(e.ogTitle) || undefined, (a, b) => norm(a) === norm(b) || sameWording(a, b))) {
       problems.push({ id: 'og-title', severity: 'warning', title: 'Social-share title differs between sites', message: list((e) => stripSuffix(e.ogTitle) || undefined) });
     }
     if (differs((e) => e.ogDescription, sameCopy)) {
@@ -266,7 +271,7 @@ export async function collectCross(): Promise<{ events: Record<string, EventReco
       titleUrl: ref.pageUrl ?? '',
       onHomepage: true,
       inApi: true,
-      crossSites: g.map(({ key: _k, urls: _u, ...rest }) => rest),
+      crossSites: g.map(({ key: _k, urls: _u, cardTitle: _t, ...rest }) => rest),
       bookings: g.map((e) => e.siteName),
       problems,
     };

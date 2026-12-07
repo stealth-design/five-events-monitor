@@ -2,6 +2,7 @@ import { BROWSER_HEADERS } from './config';
 import { startTime } from './details';
 import { descriptionProblems, hasEnded, weekdayProblems } from './dates';
 import { clean, decode } from './scrape';
+import { sameWording } from './wording';
 import type { EventRecord, LinkResult, Problem } from './types';
 import { display, fetchPage, isoFromSlug, nameMatch, pool, toLink, tokens, type Fetched } from './venue';
 
@@ -242,6 +243,19 @@ export async function collectHub(h: HubConfig): Promise<{ events: Record<string,
           severity: 'critical',
           title: `${label === 'Title link' ? 'Title link' : `“${label}”`} opens a different event`,
           message: `Card “${c.title}” → page “${name}”.`,
+          url: f.finalUrl,
+        });
+      } else if (
+        // Booking pages only (SevenRooms, Fourvenues, VIP): venue pages are compared in Across sites, and
+        // generic pages (a spa, a gym) have no event name to compare.
+        /sevenrooms\.com|fourvenues\.com|\/\/vip\./i.test(f.finalUrl) &&
+        name && !generic && !intended(name) && !intended(alt) && !sameWording(c.title, name, [], { partOf: true })
+      ) {
+        problems.push({
+          id: `dest-wording:${label}`,
+          severity: 'warning',
+          title: `Card name differs from the page ${label === 'Title link' ? 'its title' : `“${label}”`} opens`,
+          message: `Card “${c.title}” — page “${name}”.`,
           url: f.finalUrl,
         });
       }
