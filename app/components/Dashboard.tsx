@@ -1,5 +1,6 @@
 'use client';
 
+import MastNav from './MastNav';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CATEGORY_LABELS, HOTEL_LABELS, SCHEDULE_OPTIONS, catLabel, hotelLabel } from '@/lib/config';
 import type { Change, DashboardState, EventRecord, LinkResult, RunRecord, Schedule } from '@/lib/types';
@@ -793,7 +794,7 @@ export default function Dashboard({ initial }: { initial: DashboardState }) {
               <path d="M0 0 10 6 0 12z" fill="currentColor" />
             </svg>
           </div>
-          <div className="mast-title">Events monitor</div>
+          <MastNav active="monitor" />
           <button className="mast-cta" onClick={state.siteId === 'cross' ? () => setShowCompare(true) : runAudit} disabled={isAuditing}>
             {state.siteId === 'cross' && !isAuditing ? (
               <>
