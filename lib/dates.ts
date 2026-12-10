@@ -108,9 +108,9 @@ export function findWrongWeekdays(text: string, ref: Date = new Date()): Weekday
   const seen = new Set<string>();
   const patterns = [
     // "Thursday, 5 December" / "Sat 5th Dec" / "Friday the 25th of December"
-    new RegExp(`\\b${WD}\\.?,?\\s+(?:the\\s+)?(\\d{1,2})${ORD}\\s+(?:of\\s+)?${MON}\\b`, 'gi'),
+    new RegExp(`\\b${WD}\\.?,?\\s+(?:the\\s+)?(\\d{1,2})${ORD}\\s+(?:of\\s+)?${MON}\\b(?:,?\\s+(\\d{4})\\b)?`, 'gi'),
     // "Friday, December 25th" / "Sat Dec 5"
-    new RegExp(`\\b${WD}\\.?,?\\s+${MON}\\.?\\s+(\\d{1,2})${ORD}\\b`, 'gi'),
+    new RegExp(`\\b${WD}\\.?,?\\s+${MON}\\.?\\s+(\\d{1,2})${ORD}\\b(?:,?\\s+(\\d{4})\\b)?`, 'gi'),
   ];
   patterns.forEach((re, i) => {
     for (const m of text.matchAll(re)) {
@@ -120,8 +120,10 @@ export function findWrongWeekdays(text: string, ref: Date = new Date()): Weekday
       const day = Number(dayText);
       if (said === undefined || month < 0 || day < 1 || day > 31) continue;
       // Same festive-season year logic as the rest of the app, anchored on the event's date.
+      // A year written next to the date ("WED, 13 JANUARY 2027") is used as is.
       let year = ref.getUTCFullYear();
-      if (month <= 5 && ref.getUTCMonth() >= 9) year++;
+      if (m[4]) year = Number(m[4]);
+      else if (month <= 5 && ref.getUTCMonth() >= 9) year++;
       else if (month >= 9 && ref.getUTCMonth() <= 5) year--;
       const d = new Date(Date.UTC(year, month, day));
       if (d.getUTCMonth() !== month) continue; // e.g. 31 November

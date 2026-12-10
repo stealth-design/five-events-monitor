@@ -357,11 +357,24 @@ export async function collectVenue(v: VenueConfig): Promise<{ events: Record<str
     const feed = await feedFor(pageFeed);
     const ev = eventId ? feed.get(eventId) : undefined;
     if (ev && pageFeed === v.feed) usedFeedIds.add(ev.event_id);
+    // The date printed under the name ("WED, 13 JANUARY 2027") wins over the URL: slugs are sometimes
+    // copied from an older event and keep last year's date.
+    const slugIso = isoFromSlug(p.slug);
+    const afterH1 = /<\/h1>([\s\S]{0,1500})/i.exec(stripHidden(p.html))?.[1] ?? '';
+    const shownIso = isoFromFeed(clean(afterH1).slice(0, 200));
+    const pageIso = shownIso ?? slugIso;
+    if (slugIso && shownIso && slugIso !== shownIso) {
+      problems.push({
+        id: 'slug-date',
+        severity: 'warning',
+        title: 'Page URL has a different date',
+        message: `The URL (“${p.slug}”) says ${display(slugIso)}, but the page shows ${display(shownIso)}.`,
+      });
+    }
     if (pageFeed === v.feed) {
-      const iso = isoFromSlug(p.slug) ?? isoFromFeed(ev?.date);
+      const iso = pageIso ?? isoFromFeed(ev?.date);
       if (iso) ownFeedIsos.push(iso);
     }
-    const pageIso = isoFromSlug(p.slug);
     const feedIso = isoFromFeed(ev?.date);
     // Wrong weekday anywhere in the visible text (e.g. "Thursday, 5 December" when 5 Dec is a Saturday).
     // Checks what visitors read: the page's own text, the description its script fills in from the ticket
