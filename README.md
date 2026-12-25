@@ -78,6 +78,11 @@ Ignored: case, accents, punctuation and separators, venue / brand names wherever
 | **Descriptions** | Must exist; festive card description must come from its event page |
 | **Prices** | Festive card "From AED" = lowest adult price on the event page |
 | **Links** | Booking links (critical) and every other link on event pages — menus, descriptions, footers (warning) |
+| **Booking-page copy** | Every SevenRooms experience a card or page books: its date line and description must be for the event's date (and year), its start time must match, and it's checked for slips guests see (a sentence split over two paragraphs, a repeated word, a price with no currency). Weekly cards: a dated experience whose date has passed |
+| **Ticket feeds** | Every Fourvenues event's description and name — including ones with no website page — must give its own date; page start time not before the ticket's; "from AED" in the event's text = the checkout's lowest price; the same night on sale twice |
+| **Single-day copy** | A description naming one day that isn't the event's day ("savour your Sunday" on a Thursday); a full date with the wrong year is flagged even when the right date is also there |
+| **Per site** | The same description, or the same social-share image, used for different events; a WhatsApp message that asks about another of the venue's events |
+| **Hotel page cache** | Each hotel page is read as visitors get it (cached) and fresh; cards only in one copy are flagged ("Removed, but visitors still see it" / "Not shown to visitors yet") |
 
 Failed checks and broken links found on a site's first audit are open issues too — they're never absorbed into the baseline. Scheduled runs audit all sites in parallel (~1.5 min).
 

@@ -46,11 +46,33 @@ const show = (v: string) => (v ? `“${v.length > 140 ? v.slice(0, 140) + '…' 
 export const sameTarget = (u?: string) =>
   (u ?? '').replace(/[?#].*$/, '').replace(/^https?:\/\/(www\.)?/i, '').replace(/\/{2,}/g, '/').replace(/\/+$/, '').toLowerCase();
 
-/** An event missing from `to` that reappears under another key with the same page → renamed. */
-export function renamedTo(prev: EventRecord, key: string, to: Snapshot): EventRecord | undefined {
+/** The live event is still the continuation of another event in `from` (its own key, or a different old one). */
+const renamedFrom = (e: EventRecord, from: Snapshot, key: string) =>
+  Object.values(from.events).some((x) => x.key !== key && x.key !== e.key && sameTarget(x.url) === sameTarget(e.url));
+const nameWords = (t: string) =>
+  t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/&/g, ' ').split(/[^a-z0-9]+/).filter(Boolean);
+/** One name is the other with artists added or dropped ("Carlo The Lo, Duvall & Hodges" ⊂ "…, Hodges & Tori Levett"). */
+function sameEventName(a: string, b: string): boolean {
+  const [x, y] = [nameWords(a), nameWords(b)].sort((p, q) => p.length - q.length);
+  const long = new Set(y);
+  return x.length >= 3 && x.every((w) => long.has(w));
+}
+
+/**
+ * An event missing from `to` that reappears under another key → renamed: the same page, or (when `from` is
+ * given) a page with the same date and nearly the same name — e.g. the venue republished it under a new
+ * URL after a line-up change.
+ */
+export function renamedTo(prev: EventRecord, key: string, to: Snapshot, from?: Snapshot): EventRecord | undefined {
   const target = sameTarget(prev.url);
   if (!target || to.events[key]) return undefined;
-  return Object.values(to.events).find((e) => e.key !== key && !e.transient && sameTarget(e.url) === target);
+  const live = Object.values(to.events).filter((e) => e.key !== key && !e.transient);
+  return (
+    live.find((e) => sameTarget(e.url) === target) ??
+    (from && prev.date
+      ? live.find((e) => e.date === prev.date && sameEventName(e.title, prev.title) && !renamedFrom(e, from, key))
+      : undefined)
+  );
 }
 
 export function diffSnapshots(
@@ -65,7 +87,7 @@ export function diffSnapshots(
     const prev = from.events[key];
     if (!prev && e.transient) continue; // reported through its failed check instead
     // A renamed event (an old key with the same page disappeared) is reported as a rename below, not as new.
-    if (!prev && Object.entries(from.events).some(([k, x]) => !to.events[k] && renamedTo(x, k, to)?.key === key)) continue;
+    if (!prev && Object.entries(from.events).some(([k, x]) => !to.events[k] && renamedTo(x, k, to, from)?.key === key)) continue;
     if (!prev) {
       changes.push({
         type: 'event_added',
@@ -160,15 +182,18 @@ export function diffSnapshots(
 
   for (const [key, prev] of Object.entries(from.events)) {
     if (to.events[key] || prev.transient) continue;
-    const renamed = renamedTo(prev, key, to);
+    const renamed = renamedTo(prev, key, to, from);
     if (renamed) {
-      if (!from.events[renamed.key] && renamed.title !== prev.title) {
+      const moved = sameTarget(renamed.url) !== sameTarget(prev.url);
+      if (!from.events[renamed.key] && (moved || renamed.title !== prev.title)) {
         changes.push({
           type: 'field_changed',
           severity: 'info',
           eventKey: renamed.key,
-          title: `Renamed: ${eventName(renamed)}`,
-          detail: `“${eventName(prev)}” → “${eventName(renamed)}” (same page).`,
+          title: `${renamed.title !== prev.title ? 'Renamed' : 'Moved to a new page'}: ${eventName(renamed)}`,
+          detail: moved
+            ? `“${eventName(prev)}” → “${eventName(renamed)}”, now at a new page: ${renamed.url} (the old one, ${prev.url}, is no longer listed).`
+            : `“${eventName(prev)}” → “${eventName(renamed)}” (same page).`,
           url: renamed.url,
         });
       }

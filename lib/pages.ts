@@ -1,3 +1,4 @@
+import { bookingCopyProblems } from './bookingcopy';
 import { descriptionProblems, findDateMentions, weekdayProblems } from './dates';
 import { pageMeta, startTime } from './details';
 import { checkLinks } from './links';
@@ -285,6 +286,7 @@ export async function collectPages(v: PagesVenue): Promise<{ events: Record<stri
   const siteWide = (u: string) => parsed.length >= 3 && (seenOn.get(u) ?? 0) >= parsed.length * 0.6;
 
   const events: Record<string, EventRecord> = {};
+  const whatsapp = new Map<string, string>();
   for (const p of parsed) {
     const slug = path(new URL(p.url)).split('/').pop() || p.url;
     // A card whose page is gone is reported once, as "Event page not loading" (not also as a broken link).
@@ -347,6 +349,25 @@ export async function collectPages(v: PagesVenue): Promise<{ events: Record<stri
         })),
       );
       problems.push(...descriptionProblems(description, iso, { required: true }).filter((x) => !x.id.startsWith('weekday:')));
+      // Dates and years in the SEO / share description too (what Google and link previews show).
+      if (metaText.trim() && metaText !== description) {
+        problems.push(
+          ...descriptionProblems(metaText, iso)
+            .filter((x) => x.id.startsWith('description-'))
+            .map((x) => ({ ...x, id: `meta-${x.id}`, title: x.title.replace('Description', 'SEO / social-preview description') })),
+        );
+      }
+    }
+    // The WhatsApp button's ready-made message, checked against the other events once all pages are read.
+    {
+      const wa = /href="(https:\/\/(?:api\.whatsapp\.com|wa\.me)\/[^"]+)"/i.exec(markup)?.[1];
+      let msg = '';
+      try {
+        msg = wa ? new URL(decode(wa)).searchParams.get('text') ?? '' : '';
+      } catch {
+        msg = '';
+      }
+      if (msg) whatsapp.set(slug, msg);
     }
 
     // The event's own booking (sevn.ly → SevenRooms experience)
@@ -356,6 +377,7 @@ export async function collectPages(v: PagesVenue): Promise<{ events: Record<stri
       if (!f || f.status !== 200 || !/sevenrooms\.com\/experiences\//i.test(f.finalUrl)) continue;
       const x = sevenRoomsExperience(f);
       const label = b.label || 'Booking link';
+      problems.push(...bookingCopyProblems(f.body, iso, label, f.finalUrl, { time: startTime(dateLine) }));
       if (x.venue && !v.sevenrooms.includes(x.venue)) {
         problems.push({
           id: `sevenrooms-venue:${b.url}`,
@@ -452,6 +474,24 @@ export async function collectPages(v: PagesVenue): Promise<{ events: Record<stri
         bookUrl: own ? fetched.get(own.url)?.finalUrl ?? own.url : undefined,
       },
     };
+  }
+
+  // A WhatsApp message that asks about another of the venue's events (e.g. every page asking about the Saturday brunch).
+  const names = Object.values(events).map((e) => ({ key: e.key, name: e.title })).filter((x) => x.name.length >= 8);
+  for (const [slug, msg] of whatsapp) {
+    const e = events[slug];
+    if (!e || wordingIn(e.title, msg)) continue;
+    const other = names.find((x) => x.key !== slug && wordingIn(x.name, msg));
+    if (!other) continue;
+    e.problems = [
+      ...(e.problems ?? []),
+      {
+        id: 'whatsapp-other-event',
+        severity: 'warning',
+        title: 'WhatsApp message asks about another event',
+        message: `The WhatsApp button opens with “${msg.slice(0, 160)}” — that’s about “${other.name}”, not “${e.title}”.`,
+      },
+    ];
   }
 
   // Every other link on the event pages and the listing (menus, footers…), checked once each.

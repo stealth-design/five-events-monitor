@@ -79,6 +79,7 @@ const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frid
 const WD = '(sunday|monday|tuesday|wednesday|thursday|friday|saturday|sun|mon|tues|tue|wed|thurs|thur|thu|fri|sat)';
 const MON = '(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)';
 const ORD = '(?:st|nd|rd|th)?';
+const NOT_FIXTURE = '(?<!\\b(?:vs?|versus)\\.?\\s{1,3})';
 
 export interface WeekdayMistake {
   /** The text as written, e.g. "Thursday, 5 December" */
@@ -108,9 +109,10 @@ export function findWrongWeekdays(text: string, ref: Date = new Date()): Weekday
   const seen = new Set<string>();
   const patterns = [
     // "Thursday, 5 December" / "Sat 5th Dec" / "Friday the 25th of December"
-    new RegExp(`\\b${WD}\\.?,?\\s+(?:the\\s+)?(\\d{1,2})${ORD}\\s+(?:of\\s+)?${MON}\\b(?:,?\\s+(\\d{4})\\b)?`, 'gi'),
+    // Not a team code in a fixture list ("EVERTON vs SUN December 26" = Sunderland).
+    new RegExp(`${NOT_FIXTURE}\\b${WD}\\.?,?\\s+(?:the\\s+)?(\\d{1,2})${ORD}\\s+(?:of\\s+)?${MON}\\b(?:,?\\s+(\\d{4})\\b)?`, 'gi'),
     // "Friday, December 25th" / "Sat Dec 5"
-    new RegExp(`\\b${WD}\\.?,?\\s+${MON}\\.?\\s+(\\d{1,2})${ORD}\\b(?:,?\\s+(\\d{4})\\b)?`, 'gi'),
+    new RegExp(`${NOT_FIXTURE}\\b${WD}\\.?,?\\s+${MON}\\.?\\s+(\\d{1,2})${ORD}\\b(?:,?\\s+(\\d{4})\\b)?`, 'gi'),
   ];
   patterns.forEach((re, i) => {
     for (const m of text.matchAll(re)) {
@@ -151,8 +153,8 @@ const MENTION = new RegExp(
 );
 
 /** Every "5 December" / "Dec 9" / "31st December 2026" in the text, as ISO dates (year from `ref`). */
-export function findDateMentions(text: string, ref: Date = new Date()): { said: string; iso: string }[] {
-  const out: { said: string; iso: string }[] = [];
+export function findDateMentions(text: string, ref: Date = new Date()): { said: string; iso: string; withYear?: boolean }[] {
+  const out: { said: string; iso: string; withYear?: boolean }[] = [];
   for (const m of text.matchAll(MENTION)) {
     const day = Number(m[1] ?? m[4]);
     const monText = m[2] ?? m[3];
@@ -165,7 +167,7 @@ export function findDateMentions(text: string, ref: Date = new Date()): { said: 
     }
     const d = new Date(Date.UTC(year, month, day));
     if (d.getUTCMonth() !== month) continue;
-    out.push({ said: m[0].replace(/\s+/g, ' ').trim(), iso: d.toISOString().slice(0, 10) });
+    out.push({ said: m[0].replace(/\s+/g, ' ').trim(), iso: d.toISOString().slice(0, 10), withYear: !!m[5] });
   }
   return out;
 }
@@ -191,14 +193,39 @@ export function descriptionProblems(description: string, eventIso?: string, opts
   if (eventIso) {
     const mentions = findDateMentions(text, ref);
     const target = Date.parse(`${eventIso}T12:00:00Z`);
-    const near = mentions.some((m) => Math.abs(Date.parse(`${m.iso}T12:00:00Z`) - target) <= 36 * 3_600_000);
-    if (mentions.length && !near) {
+    const isNear = (m: { iso: string }) => Math.abs(Date.parse(`${m.iso}T12:00:00Z`) - target) <= 36 * 3_600_000;
+    const near = mentions.some(isNear);
+    // A full date with the wrong year ("1st of January 2026" on a 2027 event) is wrong even when the text
+    // also has the right date somewhere else.
+    const wrongYear = mentions.find((m) => m.withYear && !isNear(m) && m.iso.slice(5) === eventIso.slice(5));
+    if (wrongYear) {
+      problems.push({
+        id: `description-year:${wrongYear.iso}`,
+        severity: 'warning',
+        title: 'Description gives the wrong year',
+        message: `The description says “${wrongYear.said}”, but the event is on ${fmtIso(eventIso)}.`,
+      });
+    } else if (mentions.length && !near) {
       problems.push({
         id: `description-date:${mentions.map((m) => m.iso).join(',')}`,
         severity: 'warning',
         title: 'Description gives a different date',
         message: `The description says “${mentions[0].said}” (${fmtIso(mentions[0].iso)}), but the event is on ${fmtIso(eventIso)}.`,
       });
+    }
+    // A single day named on its own ("savour your Sunday by the sea") that isn't the event's day.
+    // Only when the text names exactly one day, so weekly copy ("Thursdays & Fridays") isn't flagged.
+    if (!problems.some((p) => p.id.startsWith('description-') || p.id.startsWith('weekday:'))) {
+      const days = [...new Set([...text.matchAll(/\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)s?\b/gi)].map((m) => m[1].toLowerCase()))];
+      const actual = DAY_NAMES[new Date(`${eventIso}T12:00:00Z`).getUTCDay()];
+      if (days.length === 1 && days[0] !== actual.toLowerCase()) {
+        problems.push({
+          id: `description-day:${days[0]}`,
+          severity: 'warning',
+          title: 'Description names a different day',
+          message: `The description talks about ${days[0][0].toUpperCase()}${days[0].slice(1)}, but the event is on ${fmtIso(eventIso)} (a ${actual}).`,
+        });
+      }
     }
   }
   return problems;

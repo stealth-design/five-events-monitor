@@ -1,5 +1,5 @@
 import { BROWSER_HEADERS } from './config';
-import { descriptionProblems, hasEnded, shownDateProblem, weekdayProblems } from './dates';
+import { descriptionProblems, findDateMentions, hasEnded, shownDateProblem, weekdayProblems } from './dates';
 import { checkLinks } from './links';
 import { within } from './timeout';
 import { pageMeta, startTime } from './details';
@@ -164,6 +164,33 @@ export function isoFromSlug(slug: string): string | undefined {
   if (!p || Number(p[2]) < 1 || Number(p[2]) > 12) return undefined;
   return `${p[3].length === 2 ? `20${p[3]}` : p[3]}-${p[2]}-${p[1]}`;
 }
+/** A date written in a ticket event's name that isn't the event's date. */
+function feedNameDateProblems(ev: FeedEvent, iso?: string): Problem[] {
+  if (!iso) return [];
+  const ref = new Date(`${iso}T12:00:00Z`);
+  const said = findDateMentions(ev.name ?? '', ref);
+  const out: Problem[] = weekdayProblems(ev.name ?? '', ref).map((x) => ({ ...x, id: `checkout-name-${x.id}`, title: 'Wrong weekday in the checkout name', message: `${x.message} (${checkoutRef(ev)})` }));
+  if (said.length && !said.some((m) => m.iso === iso)) {
+    out.push({
+      id: 'checkout-name-date',
+      severity: 'warning',
+      title: 'Checkout name gives a different date',
+      message: `The ticket event is called “${ev.name}”, but it’s on ${display(iso)} (${checkoutRef(ev)}).`,
+    });
+  }
+  return out;
+}
+
+/** Copy checks for a ticket event in the feed: its description and the date in its name. */
+function feedCopyProblems(ev: FeedEvent, iso?: string): Problem[] {
+  return [
+    ...descriptionProblems(clean(ev.description ?? ''), iso)
+      .filter((x) => x.id !== 'no-description')
+      .map((x) => ({ ...x, message: `${x.message} (in the Fourvenues event description — ${checkoutRef(ev)}, shown on the ticket checkout; fix it in Fourvenues)` })),
+    ...feedNameDateProblems(ev, iso),
+  ];
+}
+
 /** "2026-12-02" → "WED 02 DEC 2026" (the format dates.ts understands) */
 export function display(iso?: string): string {
   if (!iso) return '';
@@ -361,7 +388,8 @@ export async function collectVenue(v: VenueConfig): Promise<{ events: Record<str
     // copied from an older event and keep last year's date.
     const slugIso = isoFromSlug(p.slug);
     const afterH1 = /<\/h1>([\s\S]{0,1500})/i.exec(stripHidden(p.html))?.[1] ?? '';
-    const shownIso = isoFromFeed(clean(afterH1).slice(0, 200));
+    const shownIso =
+      isoFromFeed(clean(afterH1).slice(0, 200)) ?? findDateMentions(clean(afterH1).slice(0, 120)).find((m) => m.withYear)?.iso; // "January 14, 2027"
     const pageIso = shownIso ?? slugIso;
     if (slugIso && shownIso && slugIso !== shownIso) {
       problems.push({
@@ -404,14 +432,26 @@ export async function collectVenue(v: VenueConfig): Promise<{ events: Record<str
         message: `${x.message} This is the page’s meta / Open Graph / Twitter description — what Google results and WhatsApp or social link previews show (Webflow: page settings → SEO and Open Graph)${movedTo}.`,
       })),
     );
+    if (metaText.trim() && refIso) {
+      problems.push(
+        ...descriptionProblems(metaText, refIso)
+          .filter((x) => x.id.startsWith('description-'))
+          .map((x) => ({ ...x, id: `meta-${x.id}`, title: `${x.title.replace('Description', 'SEO / social-preview description')}`, message: `${x.message} (meta / Open Graph description${movedTo})` })),
+      );
+    }
     // The event's description: the one the page fills in from the ticket feed, else the page's own meta description.
     const metaTag = /<meta\b[^>]*\bname="description"[^>]*>/i.exec(p.html)?.[0] ?? '';
     const metaDescription = decode(/\bcontent="([^"]*)"/i.exec(metaTag)?.[1] ?? '');
     const richText = clean(/<div[^>]*class="[^"]*\bw-richtext\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i.exec(stripHidden(p.html))?.[1] ?? '');
+    const fromFeed = !!clean(ev?.description ?? '');
     const description = clean(ev?.description ?? '') || richText || metaDescription;
+    // Say where the text is: the Fourvenues event's description (shown on the checkout) or the page itself.
+    const where = fromFeed
+      ? ` (in the Fourvenues event description${ev ? ` — ${checkoutRef(ev)}` : ''}, shown on the ticket checkout; fix it in Fourvenues)`
+      : ' (in the event description on the page)';
     problems.push(
       ...descriptionProblems(description, pageIso ?? feedIso, { required: p.res.status === 200 }).map((x) =>
-        x.id.startsWith('weekday:') ? { ...x, message: `${x.message} (in the event description)` } : x,
+        x.id === 'no-description' ? x : { ...x, message: `${x.message}${where}` },
       ),
     );
     // Listing card (events page) vs this page: same event name, same date and weekday.
@@ -439,6 +479,38 @@ export async function collectVenue(v: VenueConfig): Promise<{ events: Record<str
         message: `The page’s ticketing event (${eventId}) isn’t in the live ticket feed, so the ticket box is hidden and BUY NOW can’t check out. The event may have passed or the ID is wrong.`,
       });
     } else {
+      // The checkout name often carries its own date ("HITTY | MASH-UP FRIDAYS 1st January …").
+      problems.push(...feedNameDateProblems(ev, pageIso ?? feedIso));
+      // Start time: the date line under the page's name vs the ticket event's time.
+      {
+        const pageTime = startTime(clean(afterH1).slice(0, 200));
+        const feedTime = startTime(/\|\s*(.*)$/.exec(ev.date ?? '')?.[1] ?? '');
+        // Tickets often open before the party (beach access from 10:00, party from 12PM): only a page time
+        // earlier than the ticket's is a problem — guests would turn up before their ticket is valid.
+        if (pageTime && feedTime && pageTime < feedTime && !(feedTime >= '18:00' && pageTime < '06:00')) {
+          problems.push({
+            id: 'checkout-time',
+            severity: 'warning',
+            title: 'Start time differs from the checkout',
+            message: `The page says it starts at ${pageTime}, but the ticket event (${checkoutRef(ev)}) starts at ${feedTime}.`,
+          });
+        }
+      }
+      // "From AED …" in the page text vs the checkout's lowest ticket price.
+      {
+        const general = ev.prices?.general_access;
+        // Only the event's own section (after its name), not site-wide blocks like "Beach access from AED 200".
+        const said = /\bfrom\s*AED\s*([\d,]+)/i.exec(clean(afterH1))?.[1];
+        const n = said ? Number(said.replace(/,/g, '')) : NaN;
+        if (typeof general === 'number' && general > 0 && n > 0 && n !== general && n !== ev.prices?.vip_experiences) {
+          problems.push({
+            id: 'checkout-price',
+            severity: 'warning',
+            title: 'Price in the text differs from the checkout',
+            message: `The page text says “from AED ${said}”, but tickets at the checkout (${checkoutRef(ev)}) start at AED ${general}.`,
+          });
+        }
+      }
       if (pageIso && feedIso && pageIso !== feedIso) {
         problems.push({
           id: 'checkout-date',
@@ -617,6 +689,70 @@ export async function collectVenue(v: VenueConfig): Promise<{ events: Record<str
   // 3. On sale in the ticket feed, but no page on the website (upcoming only). Only dates within the range
   // the events page already covers — later dates (e.g. next month, on sale early) just aren't published yet.
   const horizon = [...ownFeedIsos].sort().pop();
+  // Ticket events no page uses (later dates, rolling events): their copy is still what buyers read.
+  for (const ev of feedList) {
+    if (usedFeedIds.has(ev.event_id)) continue;
+    const iso = isoFromFeed(ev.date);
+    const copy = feedCopyProblems(ev, iso);
+    if (!copy.length) continue;
+    const rec: EventRecord = {
+      key: `ticket-copy-${fvCode(ev) || ev.event_id}`,
+      title: ev.name,
+      venue: '',
+      categories: [],
+      hotel: '',
+      date: display(iso),
+      price: '',
+      description: '',
+      url: ev.iframe?.tag_url ?? LISTING,
+      titleUrl: ev.iframe?.tag_url ?? LISTING,
+      onHomepage: false,
+      inApi: true,
+      transient: true,
+      checkout: `${ev.name} · ${display(iso)} · ${checkoutRef(ev)}`,
+      problems: copy,
+    };
+    if (!hasEnded(rec)) events[rec.key] = rec;
+  }
+  // The same night on sale twice (two ticket events with the same name and date).
+  {
+    const seenNight = new Map<string, FeedEvent>();
+    for (const ev of feedList) {
+      const iso = isoFromFeed(ev.date);
+      if (!iso) continue;
+      const k = `${iso}|${[...tokens(ev.name)].sort().join(' ')}`;
+      const first = seenNight.get(k);
+      if (!first) {
+        seenNight.set(k, ev);
+        continue;
+      }
+      const rec: EventRecord = {
+        key: `duplicate-ticket-${fvCode(ev) || ev.event_id}`,
+        title: ev.name,
+        venue: '',
+        categories: [],
+        hotel: '',
+        date: display(iso),
+        price: '',
+        description: '',
+        url: ev.iframe?.tag_url ?? LISTING,
+        titleUrl: ev.iframe?.tag_url ?? LISTING,
+        onHomepage: false,
+        inApi: true,
+        transient: true,
+        checkout: `${ev.name} · ${display(iso)} · ${checkoutRef(ev)}`,
+        problems: [
+          {
+            id: 'duplicate-ticket',
+            severity: 'warning',
+            title: 'Same night on sale twice',
+            message: `“${ev.name}” on ${display(iso)} is on sale as two ticket events: ${checkoutRef(first)} and ${checkoutRef(ev)}.`,
+          },
+        ],
+      };
+      if (!hasEnded(rec)) events[rec.key] = rec;
+    }
+  }
   for (const ev of feedList) {
     const evIso = isoFromFeed(ev.date);
     if (horizon && evIso && evIso > horizon) continue;

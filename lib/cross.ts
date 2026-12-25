@@ -102,7 +102,14 @@ interface Entry extends SiteDetails {
   urls: string[];
   /** The listing's own title, without the venue prefix festive adds ("GOOSE ISLAND TAP HOUSE JVC …") */
   cardTitle?: string;
+  /** Festive's venue + page, to tell apart same-named events at different hotels (Goose Island JBR vs JVC) */
+  place?: string;
 }
+
+/** Which hotel a festive listing is at, when its venue or page says so. */
+const HUB_PLACE: Partial<Record<SiteId, RegExp>> = { fivepalm: /\bpalm\b/i, fiveluxe: /\bluxe\b|\bjbr\b/i, fivejvc: /\bjvc\b|jumeirah[- ]village/i };
+const otherHotel = (place: string, hub: SiteId) =>
+  !HUB_PLACE[hub]?.test(place) && Object.entries(HUB_PLACE).some(([id, re]) => id !== hub && re!.test(place));
 
 export async function collectCross(): Promise<{ events: Record<string, EventRecord>; links: Record<string, LinkResult> }> {
   const entries: Entry[] = [];
@@ -124,6 +131,7 @@ export async function collectCross(): Promise<{ events: Record<string, EventReco
         siteName: s.name,
         key: e.key,
         cardTitle: e.title,
+        place: s.id === 'festive' ? `${e.venue ?? ''} ${e.pageUrl ?? ''}` : undefined,
         urls: [...urls].filter((u) => u && !GENERIC_URL.test(u) && !u.startsWith(normUrl(SITE))),
       });
     }
@@ -157,6 +165,7 @@ export async function collectCross(): Promise<{ events: Record<string, EventReco
     if (a.site !== 'festive') return;
     entries.forEach((b, k) => {
       if (!isHub(b.site) || !a.iso || a.iso !== b.iso) return;
+      if (a.place && otherHotel(a.place, b.site)) return;
       // The venue prefix festive puts before the title shouldn't count against a match.
       const score = Math.max(sameName(a.name, b.name), sameName(a.cardTitle ?? '', b.name));
       if (score >= 0.7) candidates.push({ score, a: i, b: k });
@@ -177,10 +186,15 @@ export async function collectCross(): Promise<{ events: Record<string, EventReco
   const descriptionOwner = new Map<string, string>(); // normalised description → event name
   const shared = [...groups.values()].filter((g) => new Set(g.map((e) => e.site)).size > 1);
 
+  // Prefer the venue's own page as the reference (Pacha ICONS is the master for ICONS nights), then festive, then the hotels.
+  const order: SiteId[] = ['pachaicons', ...VENUE_IDS.filter((v) => v !== 'pachaicons'), 'festive', 'fivepalm', 'fiveluxe', 'fivejvc'];
+  for (const g of shared) g.sort((a, b) => order.indexOf(a.site) - order.indexOf(b.site));
+  const sharedKeys = new Map<string, number>();
   for (const g of shared) {
-    // Prefer the venue's own page as the reference (Pacha ICONS is the master for ICONS nights), then festive, then the hotels.
-    const order: SiteId[] = ['pachaicons', ...VENUE_IDS.filter((v) => v !== 'pachaicons'), 'festive', 'fivepalm', 'fiveluxe', 'fivejvc'];
-    g.sort((a, b) => order.indexOf(a.site) - order.indexOf(b.site));
+    const k = `${norm(g[0].name).replace(/\s+/g, '-').slice(0, 70)}-${g[0].iso ?? 'ongoing'}`;
+    sharedKeys.set(k, (sharedKeys.get(k) ?? 0) + 1);
+  }
+  for (const g of shared) {
     const ref = g[0];
     const problems: Problem[] = [];
     const list = (pick: (e: Entry) => string | undefined) =>
@@ -249,7 +263,10 @@ export async function collectCross(): Promise<{ events: Record<string, EventReco
       }
     }
 
-    const key = `${norm(ref.name).replace(/\s+/g, '-').slice(0, 70)}-${ref.iso ?? 'ongoing'}`;
+    // Same name and date at two venues (Goose Island JBR and JVC "Christmas Day Roast 2026"): both rows get the
+    // reference site's id, so neither overwrites the other and keys stay the same from one audit to the next.
+    const baseKey = `${norm(ref.name).replace(/\s+/g, '-').slice(0, 70)}-${ref.iso ?? 'ongoing'}`;
+    const key = sharedKeys.get(baseKey)! > 1 ? `${baseKey}-${ref.site}` : baseKey;
     const desc = norm(ref.description);
     if (desc.length >= 80) {
       const other = descriptionOwner.get(desc);
@@ -271,7 +288,7 @@ export async function collectCross(): Promise<{ events: Record<string, EventReco
       titleUrl: ref.pageUrl ?? '',
       onHomepage: true,
       inApi: true,
-      crossSites: g.map(({ key: _k, urls: _u, cardTitle: _t, ...rest }) => rest),
+      crossSites: g.map(({ key: _k, urls: _u, cardTitle: _t, place: _p, ...rest }) => rest),
       bookings: g.map((e) => e.siteName),
       problems,
     };

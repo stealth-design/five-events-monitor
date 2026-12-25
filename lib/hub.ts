@@ -1,3 +1,4 @@
+import { bookingCopyProblems } from './bookingcopy';
 import { BROWSER_HEADERS } from './config';
 import { startTime } from './details';
 import { descriptionProblems, hasEnded, weekdayProblems } from './dates';
@@ -152,10 +153,28 @@ export function destinationName(f: Fetched): { name: string; alt: string } {
 }
 
 export async function collectHub(h: HubConfig): Promise<{ events: Record<string, EventRecord>; links: Record<string, LinkResult> }> {
-  // Cache-buster: the hotel site's page cache can serve an old copy for a while after edits.
-  const page = await fetchPage(`${h.url}${h.url.includes('?') ? '&' : '?'}nc=${Date.now()}`);
+  // Two copies: what visitors get (the site's page cache can serve an old copy for a while after edits) and a
+  // fresh one (cache-buster). Cards come from both, and any difference is flagged on the card.
+  const [page, visitorPage] = await Promise.all([
+    fetchPage(`${h.url}${h.url.includes('?') ? '&' : '?'}nc=${Date.now()}`),
+    fetchPage(h.url),
+  ]);
   if (page.status !== 200) throw new Error(`${h.url} returned HTTP ${page.status}`);
   const cards = parseCards(page.body);
+  const visitorCards = visitorPage.status === 200 ? parseCards(visitorPage.body) : [];
+  const staleOnly = new Set<string>(); // still shown to visitors, already gone from the fresh page
+  const notYetShown = new Set<string>(); // on the fresh page, not yet shown to visitors
+  if (visitorCards.length) {
+    const fresh = new Set(cards.map((c) => slugify(c.title)));
+    const seen = new Set(visitorCards.map((c) => slugify(c.title)));
+    for (const c of visitorCards) {
+      if (!fresh.has(slugify(c.title))) {
+        staleOnly.add(slugify(c.title));
+        cards.push(c);
+      }
+    }
+    for (const k of fresh) if (!seen.has(k)) notYetShown.add(k);
+  }
   // Every further batch behind "SHOW MORE", requested exactly as the button does.
   if (h.showMore) {
     const nonce = /"nonce":"([a-z0-9]+)"/i.exec(page.body)?.[1];
@@ -308,6 +327,10 @@ export async function collectHub(h: HubConfig): Promise<{ events: Record<string,
         });
       }
     }
+    // 3b. The booking page's own copy (SevenRooms date line and description) should be for this date.
+    if (book?.status === 200 && /sevenrooms\.com\/experiences\//i.test(book.finalUrl)) {
+      problems.push(...bookingCopyProblems(book.body, cardIso, c.bookLabel, book.finalUrl, { time: startTime(c.dateText) }));
+    }
     if (!c.bookUrl && !c.whatsapp && !c.phone) problems.push({ id: 'no-book', severity: 'critical', title: 'No BOOK NOW link', message: 'The card has no booking link.' });
 
     // 3. WhatsApp message is about this event
@@ -358,6 +381,23 @@ export async function collectHub(h: HubConfig): Promise<{ events: Record<string,
       },
       problems,
     };
+
+    // 5. The page cache shows visitors something else than the site now has
+    if (staleOnly.has(key)) {
+      problems.push({
+        id: 'stale-cache',
+        severity: 'warning',
+        title: 'Removed, but visitors still see it',
+        message: `This card is no longer on the page in WordPress, but the cached copy visitors get still shows it. Clear the site’s page cache.`,
+      });
+    } else if (notYetShown.has(key) && visitorCards.length) {
+      problems.push({
+        id: 'stale-cache-new',
+        severity: 'warning',
+        title: 'Not shown to visitors yet',
+        message: `This card is on the page in WordPress, but the cached copy visitors get doesn’t show it yet. Clear the site’s page cache.`,
+      });
+    }
 
     // 4. Still listed after its date
     if (cardIso && hasEnded({ date: display(cardIso), description: '' }, now)) {

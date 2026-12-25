@@ -1,6 +1,7 @@
 import { LOCK_TTL_SECONDS, RUN_HISTORY } from './config';
 import { hasEnded } from './dates';
 import { diffSnapshots, renamedTo } from './diff';
+import { siteWideProblems } from './sitechecks';
 import { checkLinks, isBad } from './links';
 import { notifierStatus, notify } from './notify';
 import { collectCross } from './cross';
@@ -110,6 +111,8 @@ export async function runAudit(siteId: SiteId, trigger: RunRecord['trigger']): P
       },
       '', // no "slow" warnings for whole audits — only for single requests
     );
+    // Copied descriptions and reused share images across this site's events.
+    if (site.id !== 'cross') siteWideProblems(events);
     // Re-check pages of events that disappeared, to tell "draft/deleted" (404) from "just unlisted".
     const missing = prior.filter((e) => !events[e.key] && !links[e.pageUrl ?? e.url]);
     if (missing.length) Object.assign(links, await checkLinks([...new Set(missing.map((e) => e.pageUrl ?? e.url))]));
@@ -154,7 +157,7 @@ export async function runAudit(siteId: SiteId, trigger: RunRecord['trigger']): P
     // Renamed events (same page, new name/key): the old entry leaves the baseline; the new one is already in it
     // (accepted automatically above) or comes with its own failed checks.
     for (const [k, e] of Object.entries(ref.events)) {
-      const r = renamedTo(e, k, snapshot);
+      const r = renamedTo(e, k, snapshot, ref);
       if (r && (ref.events[r.key] || site.autoAcceptNew)) {
         if (!ref.events[r.key] && !r.problems?.length) ref.events[r.key] = r;
         delete ref.events[k];

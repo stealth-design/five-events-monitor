@@ -1,6 +1,7 @@
 import { SITE } from './config';
 import { descriptionProblems, findDateMentions, shownDateProblem, weekdayProblems } from './dates';
 import { pageMeta, startTime } from './details';
+import { bookingCopyProblems } from './bookingcopy';
 import { destinationName } from './hub';
 import { checkLinks, isBad } from './links';
 import { clean } from './scrape';
@@ -22,6 +23,7 @@ interface FestivePage {
   dateText: string;
   description: string;
   prices: number[];
+  labelledPrices: { label: string; price: number }[];
   links: string[];
 }
 
@@ -50,6 +52,12 @@ function parseFestivePage(html: string, url: string): FestivePage {
       .filter((t) => !/\b(child|children|kid|kids|teen|aged\s*\d)/i.test(t))
       .map((t) => Number(/aed\s*([\d,]+)/i.exec(t)?.[1]?.replace(/,/g, '') ?? 0))
       .filter((n) => n > 0),
+    // Children's / early-bird prices, to say so when a card shows one as its "from" price.
+    labelledPrices: [...block('price-details-list', 'ul').matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)]
+      .map((li) => clean(li[1]))
+      .filter((t) => /\b(child|children|kid|kids|teen|aged\s*\d|early\s*bird)/i.test(t))
+      .map((t) => ({ label: /early\s*bird/i.test(t) ? 'early-bird' : 'children’s', price: Number(/aed\s*([\d,]+)/i.exec(t)?.[1]?.replace(/,/g, '') ?? 0) }))
+      .filter((x) => x.price > 0),
     links: [...links],
   };
 }
@@ -112,7 +120,12 @@ export async function auditFestivePages(events: Record<string, EventRecord>): Pr
           id: 'price',
           severity: 'warning',
           title: 'Card price differs from the event page',
-          message: `Card says ${e.price}, but the lowest price on the event page is AED ${Math.min(...p.prices).toLocaleString('en-US')}.`,
+          message: `Card says ${e.price}, but the lowest price on the event page is AED ${Math.min(...p.prices).toLocaleString('en-US')}.${
+            (() => {
+              const l = p.labelledPrices.find((x) => x.price === cardPrice && x.label === 'children’s');
+              return l ? ` AED ${cardPrice.toLocaleString('en-US')} is the ${l.label} price.` : '';
+            })()
+          }`,
           url: pageUrl,
         });
       }
@@ -140,6 +153,16 @@ export async function auditFestivePages(events: Record<string, EventRecord>): Pr
         pageUrl: page.finalUrl,
         bookUrl: fetched.get(e.url)?.finalUrl ?? e.url,
       };
+    }
+
+    // 1b. SevenRooms booking pages behind the card or its event page: their copy should be for this date.
+    {
+      const iso = e.details?.iso;
+      const bookingUrls = [...new Set([e.url, e.titleUrl, ...(e.otherLinks ?? [])].filter((u) => /sevenrooms\.com\/experiences\/|sevn\.ly/i.test(u ?? '')))];
+      for (const u of bookingUrls) {
+        const f = fetched.get(u) ?? (await fetchPage(u));
+        if (f.status === 200 && /sevenrooms\.com\/experiences\//i.test(f.finalUrl)) problems.push(...bookingCopyProblems(f.body, iso, 'BOOK NOW', f.finalUrl, { time: e.details?.time }));
+      }
     }
 
     // 2. Cards that open a venue site: same event, same date
